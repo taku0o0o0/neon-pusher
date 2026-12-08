@@ -150,3 +150,12 @@ svg{width:22px;height:22px;fill:none;stroke:#fff;stroke-width:1.7;stroke-linecap
   .row2{flex-direction:column}
   #stock,#gems{justify-content:flex-start}
 }
+#flash{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:15;mix-blend-mode:screen}
+#jpStages{position:fixed;left:50%;top:max(14px,env(safe-area-inset-top));transform:translateX(-50%) translateY(-120%);display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:rgba(10,3,25,.75);border:1px solid rgba(255,255,255,.2);z-index:12;transition:transform .4s cubic-bezier(.2,1.4,.4,1);pointer-events:none;font-family:var(--fontE);font-weight:900;font-size:13px;letter-spacing:.08em}
+#jpStages.on{transform:translateX(-50%) translateY(0)}
+#jpStages i{font-style:normal;color:rgba(255,255,255,.35);padding:3px 8px;border-radius:999px}
+#jpStages i.done{color:#fff;background:rgba(255,255,255,.12)}
+#jpStages i.cur{color:#fff;background:var(--c);box-shadow:0 0 16px var(--c);animation:stg .5s ease-in-out infinite alternate}
+#jpStages b{color:rgba(255,255,255,.4);font-size:11px}
+@keyframes stg{to{filter:brightness(1.4)}}
+body.jpmode #winMeter, body.jpmode #pops{opacity:0}

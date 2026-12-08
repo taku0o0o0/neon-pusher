@@ -41,7 +41,7 @@ const GEM_COLORS = ['#ff3b5c', '#ffcc33', '#7cff4f', '#18e0ff', '#b46bff'];
 // ---------- Save state ----------
 const SAVE_KEY = 'neonpusher.v1';
 const LAYOUT = 4;
-const JP_BASE = { mini: 100, major: 500, grand: 3000, sjp: 20000 };
+const JP_BASE = { mini: 500, major: 2500, grand: 12000, sjp: 80000 };
 const defaultState = () => ({
   wallet: 200, bank: 0, level: 1, exp: 0,
   jp: { ...JP_BASE }, gems: [0, 0, 0, 0, 0], gemSets: 0, stock: 0,
@@ -55,6 +55,7 @@ function loadState() {
     const j = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
     S = Object.assign(defaultState(), j || {});
     S.jp = Object.assign({ ...JP_BASE }, S.jp || {});
+    for (const k in JP_BASE) S.jp[k] = Math.max(S.jp[k], JP_BASE[k]);
     S.jpHits = Object.assign({ mini: 0, major: 0, grand: 0, sjp: 0 }, S.jpHits || {});
     if (!Array.isArray(S.gems) || S.gems.length !== 5) S.gems = [0, 0, 0, 0, 0];
     if (!Array.isArray(S.nets) || S.nets.length !== 2) S.nets = [120, 120];
@@ -168,8 +169,8 @@ function frameCamera() {
   const d = Math.max(dW, dH);
   camera.position.copy(camTarget).addScaledVector(camDir, d);
   if (camBlend > 0.001) {
-    const jt = _jt.set(0, DISC_Y - 1.0, TOWER_Z);
-    const jp = _jp.set(0, DISC_Y + (portrait ? 7.5 : 5.6), TOWER_Z + (portrait ? 12.5 : 9.5));
+    const jt = _jt.set(0, jpCamY - 0.3 * jpCamK, TOWER_Z + 0.4);
+    const jp = _jp.set(0, jpCamY + (portrait ? 9.5 : 6.8) * jpCamK, TOWER_Z + (portrait ? 10.5 : 7.8) * jpCamK);
     camera.position.lerp(jp, camBlend);
     _jl.copy(camTarget).lerp(jt, camBlend);
     camera.lookAt(_jl);
@@ -503,10 +504,31 @@ function updateFlood(dt, ci) {
   return ci;
 }
 
-// ---------- NEON TOWER (3D JP lottery) ----------
+// ---------- NEON JP TOWER: 3-stage ball roulette ----------
 const TOWER_Z = UWALL_Z - 3.1;
 const TOWER_BASE = 10.4, DISC_Y = 15.6, DISC_R = 2.8;
 const tower = new THREE.Group(); tower.position.set(0, 0, TOWER_Z); scene.add(tower);
+const UPP = { l: '▲UP', k: 'up', c: '#7a2bff' };
+const STAGES = [
+  { y: DISC_Y, r: 2.8, name: 'STAGE 1', col: '#18e0ff', dur: 5.2, pockets: [
+    { ...UPP, w: 10 }, { l: 'MINI', k: 'mini', c: '#0fb6d6', w: 10 }, { l: '+300', k: 'coins', a: 300, c: '#3b2a6e', w: 6 },
+    { l: 'MAJOR', k: 'major', c: '#e0158a', w: 7 }, { ...UPP, w: 10 }, { l: 'MINI', k: 'mini', c: '#0fb6d6', w: 10 },
+    { l: 'TOWER', k: 'tower', c: '#1f6fff', w: 7 }, { l: '+500', k: 'coins', a: 500, c: '#3b2a6e', w: 5 }, { ...UPP, w: 10 },
+    { l: 'MAJOR', k: 'major', c: '#e0158a', w: 7 }, { l: 'BALL×2', k: 'ball', n: 2, c: '#3fa82a', w: 6 }, { l: 'MINI', k: 'mini', c: '#0fb6d6', w: 10 },
+  ] },
+  { y: DISC_Y + 2.9, r: 2.25, name: 'STAGE 2', col: '#ff2fa8', dur: 5.8, pockets: [
+    { ...UPP, w: 12 }, { l: 'MAJOR', k: 'major', c: '#e0158a', w: 10 }, { l: '+2000', k: 'coins', a: 2000, c: '#3b2a6e', w: 7 },
+    { l: 'GRAND', k: 'grand', c: '#ffb800', w: 7 }, { ...UPP, w: 12 }, { l: 'MAJOR', k: 'major', c: '#e0158a', w: 10 },
+    { l: 'MEGA×3', k: 'mega', n: 3, c: '#1f6fff', w: 7 }, { l: 'GRAND', k: 'grand', c: '#ffb800', w: 7 }, { ...UPP, w: 12 },
+    { l: '+3000', k: 'coins', a: 3000, c: '#3b2a6e', w: 6 },
+  ] },
+  { y: DISC_Y + 5.6, r: 2.0, name: 'FINAL', col: '#ffcc33', dur: 7.2, pockets: [
+    { l: 'SJP', k: 'sjp', c: '#ff5a1f', w: 13 }, { l: 'GRAND', k: 'grand', c: '#ffb800', w: 12 }, { l: 'ALL JP', k: 'alljp', c: '#c21bff', w: 8 },
+    { l: 'SJP', k: 'sjp', c: '#ff5a1f', w: 13 }, { l: 'GRAND', k: 'grand', c: '#ffb800', w: 12 }, { l: 'SJP', k: 'sjp', c: '#ff5a1f', w: 13 },
+    { l: 'GRAND', k: 'grand', c: '#ffb800', w: 12 }, { l: 'ALL JP', k: 'alljp', c: '#c21bff', w: 8 },
+  ] },
+];
+const towerBulbs = [];
 {
   const ped = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 2.6, 1.4, 40), darkMetal); ped.position.y = TOWER_BASE; tower.add(ped);
   const pedRing = new THREE.Mesh(new THREE.TorusGeometry(2.62, 0.07, 8, 64), neonMat('#ff2fa8', 3)); pedRing.rotation.x = Math.PI / 2; pedRing.position.y = TOWER_BASE - 0.68; tower.add(pedRing);
@@ -517,46 +539,79 @@ const tower = new THREE.Group(); tower.position.set(0, 0, TOWER_Z); scene.add(to
     pl.position.set(Math.cos(a) * 1.55, (DISC_Y + TOWER_BASE) / 2 - 0.1, Math.sin(a) * 1.55); tower.add(pl);
   }
   class Helix extends THREE.Curve {
-    constructor(ph) { super(); this.ph = ph; }
-    getPoint(t, v = new THREE.Vector3()) { const a = this.ph + t * Math.PI * 2 * 3.2; return v.set(Math.cos(a) * 1.5, TOWER_BASE + 0.8 + t * (DISC_Y - TOWER_BASE - 1.4), Math.sin(a) * 1.5); }
+    constructor(ph, r, y0, y1, turns) { super(); Object.assign(this, { ph, r, y0, y1, turns }); }
+    getPoint(t, v = new THREE.Vector3()) { const a = this.ph + t * Math.PI * 2 * this.turns; return v.set(Math.cos(a) * this.r, this.y0 + t * (this.y1 - this.y0), Math.sin(a) * this.r); }
   }
-  tower.add(new THREE.Mesh(new THREE.TubeGeometry(new Helix(0), 320, 0.07, 8, false), neonMat('#18e0ff', 3)));
-  tower.add(new THREE.Mesh(new THREE.TubeGeometry(new Helix(Math.PI), 320, 0.07, 8, false), neonMat('#ff2fa8', 3)));
+  tower.add(new THREE.Mesh(new THREE.TubeGeometry(new Helix(0, 1.5, TOWER_BASE + 0.8, DISC_Y - 0.6, 3.2), 320, 0.07, 8, false), neonMat('#18e0ff', 3)));
+  tower.add(new THREE.Mesh(new THREE.TubeGeometry(new Helix(Math.PI, 1.5, TOWER_BASE + 0.8, DISC_Y - 0.6, 3.2), 320, 0.07, 8, false), neonMat('#ff2fa8', 3)));
+  // central spindle joining the stages, wrapped in a neon spiral (the ball's lift between stages)
+  const topY = STAGES[2].y;
+  const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, topY - DISC_Y, 20), chrome); sp.position.y = (topY + DISC_Y) / 2; tower.add(sp);
+  tower.add(new THREE.Mesh(new THREE.TubeGeometry(new Helix(0, 0.6, DISC_Y + 0.4, topY - 0.3, 4), 300, 0.05, 6, false), neonMat('#ffcc33', 3)));
+  tower.add(new THREE.Mesh(new THREE.TubeGeometry(new Helix(Math.PI, 0.6, DISC_Y + 0.4, topY - 0.3, 4), 300, 0.05, 6, false), neonMat('#b46bff', 3)));
 }
 const coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#8a2bff').multiplyScalar(1.4), transparent: true, opacity: 0.35, toneMapped: false, depthWrite: false });
 const towerCore = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, DISC_Y - TOWER_BASE, 24, 1, true), coreMat);
 towerCore.position.y = (DISC_Y + TOWER_BASE) / 2; tower.add(towerCore);
-// spinning JP disc
-const disc = new THREE.Group(); disc.position.y = DISC_Y; tower.add(disc);
-const discBase = new THREE.Mesh(new THREE.CylinderGeometry(DISC_R + 0.15, DISC_R - 0.3, 0.35, 64), chrome); discBase.position.y = -0.2; disc.add(discBase);
-const WSEG = (Math.PI * 2) / 11;
-const discSegMats = [];
-const towerBulbs = [];
-function buildDisc() {
-  WHEEL.forEach((w, i) => {
-    const m = new THREE.MeshStandardMaterial({ color: w.color, emissive: w.color, emissiveIntensity: 0.55, metalness: 0.3, roughness: 0.35 });
-    discSegMats.push(m);
-    const seg = new THREE.Mesh(new THREE.CircleGeometry(DISC_R, 16, i * WSEG, WSEG), m);
-    seg.rotation.x = -Math.PI / 2; seg.position.y = 0.0; disc.add(seg);
-    const lt = canvasTex(256, 64, (g, W, H) => { g.font = '900 44px Orbitron, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.shadowColor = '#000'; g.shadowBlur = 8; g.fillText(w.label, W / 2, H / 2); });
-    const lbl = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.375), new THREE.MeshBasicMaterial({ map: lt, transparent: true, toneMapped: false, depthWrite: false }));
-    const th = (i + 0.5) * WSEG;
-    lbl.position.set(Math.cos(th) * 1.95, 0.02, -Math.sin(th) * 1.95); lbl.rotation.set(-Math.PI / 2, 0, th); disc.add(lbl);
-    const pa = i * WSEG;
-    const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.35, 8), chrome); peg.position.set(Math.cos(pa) * (DISC_R - 0.2), 0.17, -Math.sin(pa) * (DISC_R - 0.2)); disc.add(peg);
-    const pocket = new THREE.Mesh(new THREE.CircleGeometry(0.36, 24), new THREE.MeshBasicMaterial({ color: 0x1a0833 })); pocket.rotation.x = -Math.PI / 2;
-    pocket.position.set(Math.cos(th) * 1.05, 0.01, -Math.sin(th) * 1.05); disc.add(pocket);
+const trackMat = new THREE.MeshStandardMaterial({ color: 0x2a1650, metalness: 0.85, roughness: 0.22, side: THREE.DoubleSide });
+function buildStage(st, idx) {
+  const R = st.r, n = st.pockets.length, seg = (Math.PI * 2) / n, IN = 0.66;
+  const g = new THREE.Group(); g.position.y = st.y; tower.add(g);
+  Object.assign(st, { g, seg, mats: [], idx, trackR: R + 0.3, pocketR: R * 0.83 });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.05, R - 0.3, 0.35, 64), chrome); base.position.y = -0.2; g.add(base);
+  st.pockets.forEach((w, i) => {
+    const c = new THREE.Color(w.c);
+    const m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.6, metalness: 0.3, roughness: 0.35 });
+    st.mats.push(m);
+    const dim = new THREE.MeshStandardMaterial({ color: c.clone().multiplyScalar(0.45), emissive: c, emissiveIntensity: 0.12, metalness: 0.5, roughness: 0.4 });
+    const inner = new THREE.Mesh(new THREE.CircleGeometry(R * IN, 8, i * seg, seg), dim); inner.rotation.x = -Math.PI / 2; inner.position.y = 0.002; g.add(inner);
+    const band = new THREE.Mesh(new THREE.RingGeometry(R * IN, R, 8, 1, i * seg, seg), m); band.rotation.x = -Math.PI / 2; g.add(band);
+    // pocket label, written along the pocket like a real roulette
+    const th = (i + 0.5) * seg;
+    const lw = Math.min(1.3, ((Math.PI * 2 * st.pocketR) / n) * 0.92), lh = lw * 0.26;
+    const lt = canvasTex(256, 64, (cx, W, H) => { cx.font = `900 ${w.l.length > 5 ? 38 : 46}px Orbitron, sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillStyle = '#fff'; cx.shadowColor = '#000'; cx.shadowBlur = 8; cx.fillText(w.l, W / 2, H / 2); });
+    const lbl = new THREE.Mesh(new THREE.PlaneGeometry(lw, lh), new THREE.MeshBasicMaterial({ map: lt, transparent: true, toneMapped: false, depthWrite: false }));
+    lbl.position.set(Math.cos(th) * st.pocketR, 0.015, -Math.sin(th) * st.pocketR); lbl.rotation.set(-Math.PI / 2, 0, th - Math.PI / 2); g.add(lbl);
+    // divider (fret) between pockets
+    const pa = i * seg;
+    const fret = new THREE.Mesh(new THREE.BoxGeometry(R * (1 - IN), 0.17, 0.06), chrome);
+    fret.position.set(Math.cos(pa) * R * (1 + IN) / 2, 0.085, -Math.sin(pa) * R * (1 + IN) / 2); fret.rotation.y = pa; g.add(fret);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), neonMat(st.col, 2.5)); cap.position.set(Math.cos(pa) * (R - 0.04), 0.19, -Math.sin(pa) * (R - 0.04)); g.add(cap);
   });
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 0.3, 32), chrome); hub.position.y = 0.15; disc.add(hub);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(DISC_R + 0.05, 0.1, 10, 96), neonMat('#ffcc33', 2.6)); rim.rotation.x = Math.PI / 2; rim.position.y = 0.1; tower.add(rim); rim.position.y = DISC_Y + 0.1;
-  for (let k = 0; k < 20; k++) {
-    const a = (k / 20) * Math.PI * 2;
-    const b = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), neonMat('#ffcc33', 2.5));
-    b.position.set(Math.cos(a) * (DISC_R + 0.3), DISC_Y - 0.15, Math.sin(a) * (DISC_R + 0.3)); tower.add(b); towerBulbs.push(b);
+  const wallI = new THREE.Mesh(new THREE.CylinderGeometry(R * IN, R * IN, 0.16, 64, 1, true), chrome); wallI.position.y = 0.08; g.add(wallI);
+  const wallO = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.2, 64, 1, true), chrome); wallO.position.y = 0.1; g.add(wallO);
+  const ringI = new THREE.Mesh(new THREE.TorusGeometry(R * IN, 0.035, 6, 64), neonMat(st.col, 3)); ringI.rotation.x = Math.PI / 2; ringI.position.y = 0.17; g.add(ringI);
+  const hub = new THREE.Mesh(new THREE.ConeGeometry(R * 0.3, 0.55, 32), chrome); hub.position.y = 0.27; g.add(hub);
+  // static bowl track the ball races around before it drops into a pocket
+  const track = new THREE.Mesh(new THREE.LatheGeometry([new THREE.Vector2(R + 0.02, 0.2), new THREE.Vector2(R + 0.3, 0.26), new THREE.Vector2(R + 0.6, 0.5), new THREE.Vector2(R + 0.66, 0.62)], 96), trackMat);
+  track.position.y = st.y; tower.add(track);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(R + 0.66, 0.08, 10, 96), neonMat(st.col, 2.6)); rim.rotation.x = Math.PI / 2; rim.position.y = st.y + 0.62; tower.add(rim);
+  const nb = Math.round(14 + R * 4);
+  for (let k = 0; k < nb; k++) {
+    const a = (k / nb) * Math.PI * 2;
+    const bb = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), neonMat('#ffcc33', 2.5));
+    bb.position.set(Math.cos(a) * (R + 0.8), st.y + 0.5, Math.sin(a) * (R + 0.8)); tower.add(bb); towerBulbs.push(bb);
   }
+}
+STAGES.forEach(buildStage);
+const DISC = STAGES[0];
+// crown + spinning SJP gem on top
+const topGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), new THREE.MeshStandardMaterial({ color: '#ffcc33', emissive: '#ff8a00', emissiveIntensity: 1.4, metalness: 0.9, roughness: 0.15 }));
+topGem.position.y = STAGES[2].y + 2.0; tower.add(topGem);
+{
   const crown = canvasTex(1024, 160, (g, W, H) => { g.font = '900 110px Orbitron, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.shadowColor = '#ffcc33'; g.shadowBlur = 30; g.fillStyle = '#fff4c2'; g.fillText('JP TOWER', W / 2, H / 2); });
   const cr = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 0.8), new THREE.MeshBasicMaterial({ map: crown, transparent: true, toneMapped: false, depthWrite: false, color: new THREE.Color(1.5, 1.5, 1.5) }));
-  cr.position.set(0, DISC_Y + 1.6, -1.2); tower.add(cr);
+  cr.position.set(0, STAGES[2].y + 3.0, -1.2); tower.add(cr);
+}
+// sweeping laser beams (lit during the JP sequence and fever)
+const lasers = new THREE.Group(); lasers.position.y = STAGES[2].y + 1.25; tower.add(lasers);
+const laserMats = [];
+for (let k = 0; k < 12; k++) {
+  const piv = new THREE.Object3D(); piv.rotation.y = (k / 12) * Math.PI * 2; lasers.add(piv);
+  const geo = new THREE.CylinderGeometry(0.7, 0.03, 45, 10, 1, true); geo.translate(0, 22.5, 0);
+  const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(`hsl(${k * 30},100%,60%)`), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide });
+  laserMats.push(m);
+  const beam = new THREE.Mesh(geo, m); beam.rotation.x = Math.PI / 2 + 0.35; piv.add(beam); piv.userData.beam = beam;
 }
 
 // Background ambience
@@ -968,7 +1023,7 @@ function canPlay() { return ready && started && !rouletteOpen && $('#modal').cla
 function dropCoin() {
   if (S.wallet < 1) { noCoins(); return false; }
   S.wallet -= 1; S.totalBet++;
-  S.jp.mini += 0.05; S.jp.major += 0.03; S.jp.grand += 0.02; S.jp.sjp += 0.012;
+  S.jp.mini += 0.2; S.jp.major += 0.12; S.jp.grand += 0.08; S.jp.sjp += 0.05;
   mission('bet', 1);
   addExp(1);
   spawn('coin', aimX + rand(-0.04, 0.04), DROP_Y, DROP_Z, { fresh: true, v: { x: 0, y: -2, z: 0 } });
@@ -1026,7 +1081,7 @@ function processPayQ(dt) {
     payAcc = Math.min(payAcc, 1);
     // field is full: overflow pours straight into the tray (direct credit) so big wins never stall
     const total = payQ.reduce((a, q) => a + q.n, 0);
-    overAcc += dt * Math.min(400, 30 + total * 0.12);
+    overAcc += dt * Math.min(650, 30 + total * 0.12);
     let k = 0;
     while (overAcc >= 1 && payQ.length) {
       overAcc -= 1; k++;
@@ -1165,7 +1220,7 @@ function finishSpin() {
 function applyBonus(id) {
   sfx.bonus(); shake(0.25, 0.12); mission('bonus', 1);
   switch (id) {
-    case 'CHERRY': slot.msg = 'COIN SHOWER'; showBanner('COIN SHOWER', '+15 COIN が降ってくる', '#ff3b5c'); payCoins(15); break;
+    case 'CHERRY': slot.msg = 'COIN SHOWER'; showBanner('COIN SHOWER', '+60 COIN が降ってくる', '#ff3b5c'); payCoins(60); break;
     case 'BELL': slot.msg = 'GUARD WALL'; timers.wall = 20; showBanner('GUARD WALL', '20秒間 OUTゾーンもすべてWIN', '#18e0ff'); break;
     case 'CLOVER': slot.msg = 'PUSHER RUSH'; timers.rush = 15; showBanner('PUSHER RUSH', 'プッシャー高速 ＆ リング拡大 15秒', '#7cff4f'); break;
     case 'COIN': slot.msg = 'BIG COIN'; showBanner('BIG COIN ×3', '10枚分のビッグコイン', '#ff2fa8');
@@ -1173,7 +1228,7 @@ function applyBonus(id) {
     case 'BAR': slot.msg = 'TOWER BUILD'; showBanner('TOWER BUILD', 'コインタワーがどんどん伸びる！', '#ffcc33'); towerRush(); break;
     case 'STAR': slot.msg = 'FEVER!!'; timers.fever = 12; feverAcc = 0; showBanner('FEVER!!', '12秒間コインの雨＆当選率UP', '#ffcc33', 2.6); break;
     case 'GEM': slot.msg = 'GEM DROP'; showBanner('GEM DROP', '5色そろえてボーナス', '#b46bff'); dropGems(2); break;
-    case 'SEVEN': slot.msg = 'JACKPOT BALL'; showBanner('7 7 7', 'JPボール投入 ＋50 COIN', '#ffcc33', 2.8); sfx.jp(); dropBall(); payCoins(50); break;
+    case 'SEVEN': slot.msg = 'JACKPOT BALL'; showBanner('7 7 7', 'JPボール投入 ＋500 COIN', '#ffcc33', 2.8); sfx.jp(); dropBall(); payCoins(500); break;
   }
   updateHud();
 }
@@ -1276,39 +1331,18 @@ function drawSlot() {
   slotTex.needsUpdate = true;
 }
 
-// ---------- Roulette ----------
-const WHEEL = [
-  { label: 'SJP', kind: 'sjp', color: '#ff5a1f', w: 6 },
-  { label: 'GRAND', kind: 'grand', color: '#ffb800', w: 4 },
-  { label: 'MINI', kind: 'mini', color: '#0fb6d6', w: 13 },
-  { label: '+50', kind: 'coins', amount: 50, color: '#3b2a6e', w: 12 },
-  { label: 'MAJOR', kind: 'major', color: '#e0158a', w: 8 },
-  { label: 'MINI', kind: 'mini', color: '#0fb6d6', w: 13 },
-  { label: '+100', kind: 'coins', amount: 100, color: '#3b2a6e', w: 9 },
-  { label: 'MAJOR', kind: 'major', color: '#e0158a', w: 8 },
-  { label: 'MINI', kind: 'mini', color: '#0fb6d6', w: 13 },
-  { label: 'TOWER', kind: 'tower', color: '#1f6fff', w: 12 },
-  { label: 'BALL+1', kind: 'ball', color: '#3fa82a', w: 7 },
-];
-buildDisc();
-function drawWheel(cv, rot) {
-  const g = cv.getContext('2d'), W = cv.width, R = W / 2 - 10, n = WHEEL.length, seg = (Math.PI * 2) / n;
-  g.clearRect(0, 0, W, W);
-  g.save(); g.translate(W / 2, W / 2);
-  g.shadowColor = '#ff2fa8'; g.shadowBlur = 30; g.beginPath(); g.arc(0, 0, R + 4, 0, Math.PI * 2); g.fillStyle = '#ff2fa8'; g.fill(); g.shadowBlur = 0;
-  for (let i = 0; i < n; i++) {
-    const a0 = rot + i * seg, a1 = a0 + seg;
-    g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R, a0, a1); g.closePath();
-    g.fillStyle = WHEEL[i].color; g.fill(); g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 3; g.stroke();
-    g.save(); g.rotate(a0 + seg / 2);
-    g.fillStyle = '#fff'; g.font = `900 ${W * 0.05}px Orbitron, sans-serif`; g.textAlign = 'right'; g.textBaseline = 'middle';
-    g.shadowColor = '#000'; g.shadowBlur = 6; g.fillText(WHEEL[i].label, R - 18, 0);
-    g.restore();
-  }
-  for (let i = 0; i < n; i++) { const a = rot + i * seg; g.beginPath(); g.arc(Math.cos(a) * (R - 6), Math.sin(a) * (R - 6), 6, 0, Math.PI * 2); g.fillStyle = '#ffe9a0'; g.fill(); }
-  g.beginPath(); g.arc(0, 0, R * 0.2, 0, Math.PI * 2); g.fillStyle = '#12052a'; g.fill(); g.strokeStyle = '#ffcc33'; g.lineWidth = 5; g.stroke();
-  g.fillStyle = '#ffcc33'; g.font = `900 ${W * 0.06}px Orbitron, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('JP', 0, 2);
-  g.restore();
+// ---------- JP TOWER sequence: ball climbs through 3 roulette stages ----------
+const flashEl = document.createElement('div'); flashEl.id = 'flash'; document.body.appendChild(flashEl);
+function screenFlash(col = '#ffffff', a = 0.8) {
+  flashEl.style.transition = 'none'; flashEl.style.background = col; flashEl.style.opacity = a;
+  void flashEl.offsetWidth; flashEl.style.transition = 'opacity .8s ease-out'; flashEl.style.opacity = 0;
+}
+const stageEl = document.createElement('div'); stageEl.id = 'jpStages';
+stageEl.innerHTML = STAGES.map((s, i) => `<i style="--c:${s.col}">${s.name}</i>`).join('<b>▸</b>');
+document.body.appendChild(stageEl);
+function showStages(cur) {
+  stageEl.classList.toggle('on', cur >= 0);
+  [...stageEl.querySelectorAll('i')].forEach((el, i) => { el.className = i < cur ? 'done' : i === cur ? 'cur' : ''; });
 }
 function openRouletteIfQueued() {
   if (rouletteOpen || rouletteQueue <= 0) return;
@@ -1316,177 +1350,187 @@ function openRouletteIfQueued() {
   rouletteQueue--; rouletteOpen = true; holding = false;
   startJpSeq();
 }
-// ----- 3D tower JP sequence -----
-let jpSeq = null, camBlend = 0, jpBallMesh = null;
+let jpSeq = null, camBlend = 0, jpBallMesh = null, jpCamY = DISC_Y, jpCamK = 1, laserLvl = 0, laserPulse = 0;
+const jpRig = []; // debug: force pocket kinds
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+const JPB = 0.32; // tower ball scale
+const trackY = (st, br) => st.y + 0.26 + br;
 function startJpSeq() {
-  if (!jpBallMesh) { jpBallMesh = new THREE.Mesh(ballGeo, ballMat); jpBallMesh.scale.setScalar(0.46); tower.add(jpBallMesh); }
+  if (!jpBallMesh) {
+    jpBallMesh = new THREE.Mesh(ballGeo, ballMat); jpBallMesh.scale.setScalar(JPB); tower.add(jpBallMesh);
+  }
   jpBallMesh.visible = true;
-  const pick = pickW(WHEEL.map((w, i) => ({ ...w, i })));
-  const front = -Math.PI / 2;
-  const rd0 = disc.rotation.y;
-  let rdEnd = front - (pick.i + 0.5) * WSEG + rand(-0.25, 0.25) * WSEG;
-  while (rdEnd < rd0 + Math.PI * 2 * 3) rdEnd += Math.PI * 2;
-  jpSeq = { t: 0, phase: 'lift', pick, rd0, rdEnd, lastSeg: -1, spinDur: 5.8 };
+  jpSeq = { stage: 0, phase: 'lift', t: 0 };
+  showStages(0); document.body.classList.add('jpmode');
   showBanner('JP TOWER', 'ボールがタワーを昇っていく…', '#ffcc33', 1.6);
   sfx.reach();
+}
+const wShape = (t, T1) => { const u = Math.min(1, t / T1), ramp = Math.min(1, t / 0.6); return (0.14 + Math.pow(1 - u, 1.6)) * (0.2 + 0.8 * ramp * ramp); };
+function beginSpin(q) {
+  const st = STAGES[q.stage];
+  let pick = null;
+  if (jpRig.length) { const k = jpRig.shift(); const i = st.pockets.findIndex((p) => p.k === k); if (i >= 0) pick = { ...st.pockets[i], i }; }
+  if (!pick) pick = pickW(st.pockets.map((p, i) => ({ ...p, i })));
+  const T1 = st.dur * 0.62, Tcd = 2.2 + q.stage * 0.5, Tland = T1 + Tcd, Ttot = Tland + 1.0;
+  const th0 = st.g.rotation.y, vd0 = -rand(1.3, 1.8);
+  const thD = (t) => { const x = Math.min(t, Ttot); return th0 + vd0 * (x - (x * x) / (2 * Ttot)); };
+  // integrate the ball's speed profile (kick → top speed → slowing down)
+  const N = Math.ceil(T1 * 120), F = new Float32Array(N + 2);
+  for (let i = 1; i <= N + 1; i++) F[i] = F[i - 1] + wShape((i - 0.5) / 120, T1) / 120;
+  const Ftot = F[N] + (F[N + 1] - F[N]) * (T1 * 120 - N);
+  const Fat = (t) => { const x = Math.min(t, T1) * 120, i = Math.floor(x); return F[i] + (F[Math.min(N + 1, i + 1)] - F[i]) * (x - i); };
+  const target = (pick.i + 0.5) * st.seg;
+  const delta = rand(1.7, 2.8) * st.seg; // how far it rattles across pockets after dropping
+  const want = Math.PI * 2 * (3.2 + q.stage * 0.6);
+  let A = target - delta + thD(T1) - q.ballA;
+  A = A - Math.PI * 2 * Math.round((A - want) / (Math.PI * 2));
+  q.sp = { T1, Tcd, Tland, Ttot, thD, Fat, s: A / Ftot, a0: q.ballA, delta, target, rho1: target - delta };
+  Object.assign(q, { phase: 'spin', t: 0, pick, lastSeg: null, reached: false, rollAcc: 0 });
+  sfx.gate(); tone(180, 0.5, 'sawtooth', 0.06, 0, 4);
 }
 function updateJpSeq(dt) {
   const target = jpSeq ? 1 : 0;
   camBlend += (target - camBlend) * Math.min(1, dt * 2.2);
+  const camStage = jpSeq ? (jpSeq.phase === 'climb' ? jpSeq.stage + 1 : jpSeq.stage) : 0;
+  jpCamY += (STAGES[camStage].y - jpCamY) * Math.min(1, dt * 2.2);
+  const dropping = jpSeq && jpSeq.phase === 'spin' && jpSeq.t > jpSeq.sp.T1 - 0.6;
+  jpCamK += ([1, 0.92, 0.86][camStage] * (dropping ? 0.82 : 1) - jpCamK) * Math.min(1, dt * 1.6);
   coreMat.opacity = 0.3 + (jpSeq && jpSeq.phase === 'lift' ? 0.35 + Math.sin(gameT * 30) * 0.15 : Math.sin(gameT * 2) * 0.08);
   const fast = !!jpSeq || timers.fever > 0;
   towerBulbs.forEach((b, i) => {
     const on = fast ? Math.floor(gameT * 16 + i) % 3 === 0 : Math.floor(gameT * 4 + i) % 5 === 0;
     b.material.color.copy(_c.set(fast ? `hsl(${(gameT * 200 + i * 18) % 360},100%,60%)` : '#ffcc33').multiplyScalar(on ? 3 : 0.4));
   });
-  if (!jpSeq) { disc.rotation.y += dt * 0.25; return; }
-  const q = jpSeq; q.t += dt;
-  const B = jpBallMesh.position, br = BALL_R * 0.46;
+  // lasers + top gem
+  const lt = jpSeq ? (jpSeq.stage === 2 ? 1 : 0.65) : timers.fever > 0 ? 0.35 : 0;
+  laserLvl += (lt - laserLvl) * Math.min(1, dt * 3); laserPulse = Math.max(0, laserPulse - dt * 1.5);
+  lasers.visible = laserLvl > 0.01 || laserPulse > 0.01;
+  if (lasers.visible) {
+    lasers.rotation.y += dt * (0.6 + laserLvl * 1.6 + laserPulse * 4);
+    lasers.children.forEach((p, k) => {
+      p.userData.beam.rotation.x = Math.PI / 2 + 0.3 + Math.sin(gameT * 1.7 + k * 1.3) * 0.25;
+      laserMats[k].opacity = (laserLvl * 0.22 + laserPulse * 0.35) * (0.6 + 0.4 * Math.sin(gameT * 9 + k));
+      laserMats[k].color.setHSL(((gameT * 0.15 + k / 12) % 1), 1, 0.6);
+    });
+  }
+  topGem.rotation.y += dt * (jpSeq ? 3 : 0.8); topGem.scale.setScalar(1 + (jpSeq && jpSeq.stage === 2 ? 0.25 + Math.sin(gameT * 12) * 0.12 : 0));
+  STAGES.forEach((st, i) => { if (!jpSeq || jpSeq.stage !== i || jpSeq.phase === 'lift' || jpSeq.phase === 'climb') st.g.rotation.y += dt * (i % 2 ? -0.3 : 0.25); });
+  if (!jpSeq) return;
+  const q = jpSeq;
+  const st = STAGES[q.stage];
+  const inDrop = q.phase === 'spin' && q.t > q.sp.T1 - 0.4 && q.t < q.sp.Tland;
+  q.t += dt * (inDrop && q.stage === 2 ? 0.5 : inDrop ? 0.8 : 1);
+  const B = jpBallMesh.position, br = BALL_R * JPB;
+  _prevB.copy(B);
+  if (Math.random() < 0.5) burst(B.x, B.y, B.z + TOWER_Z, 1, q.stage === 2 ? '#ffcc33' : '#b46bff', 0.6, 0.4);
   if (q.phase === 'lift') {
-    const k = Math.min(1, q.t / 1.8);
-    B.set(0, TOWER_BASE + (DISC_Y + 1.4 - TOWER_BASE) * easeOut(k), 0);
-    disc.rotation.y += dt * (0.25 + k * 3);
-    if (Math.random() < 0.3) burst(0, B.y, TOWER_Z, 2, '#b46bff', 1, 1);
-    if (k >= 1) { q.phase = 'drop'; q.t = 0; q.rd0 = disc.rotation.y; while (q.rdEnd < q.rd0 + Math.PI * 2 * 3) q.rdEnd += Math.PI * 2; sfx.gate(); }
-  } else if (q.phase === 'drop' || q.phase === 'spin') {
-    const k = Math.min(1, q.t / q.spinDur), e = 1 - Math.pow(1 - k, 3.2);
-    disc.rotation.y = q.rd0 + (q.rdEnd - q.rd0) * e;
-    // ball counter-orbits then settles in the pocket at the front
-    const orbit = (1 - e) * Math.PI * 2 * 4.5;
-    const ang = -Math.PI / 2 - orbit;
-    const rr = k < 0.72 ? DISC_R - 0.45 : THREE.MathUtils.lerp(DISC_R - 0.45, 1.05, Math.min(1, (k - 0.72) / 0.22));
-    const dropK = Math.min(1, q.t / 0.45);
-    const hop = k < 0.7 ? Math.abs(Math.sin(q.t * 9)) * 0.12 * (1 - k) : 0;
-    B.set(Math.cos(ang) * rr, DISC_Y + br + 0.02 + (1 - dropK) * 1.3 + hop, -Math.sin(ang) * rr);
-    const rel = (((ang - disc.rotation.y) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-    const segNow = Math.floor(rel / WSEG);
-    if (segNow !== q.lastSeg) { q.lastSeg = segNow; if (k < 0.97) sfx.wheelTick(); }
-    if (k > 0.82 && !q.reached) { q.reached = true; const w = q.pick; if (w.kind !== 'coins') { sfx.reach(); } }
-    if (k >= 1) { q.phase = 'result'; q.t = 0; resultFlash(q.pick); }
+    // ride the outer helix up to stage 1 and roll out onto its track
+    const k = Math.min(1, q.t / 2.0), e = easeOut(k);
+    const ang = -Math.PI / 2 + e * Math.PI * 5;
+    const r = k < 0.75 ? 1.5 : THREE.MathUtils.lerp(1.5, st.trackR, (k - 0.75) / 0.25);
+    B.set(Math.cos(ang) * r, TOWER_BASE + 0.8 + (trackY(st, br) - TOWER_BASE - 0.8) * e, -Math.sin(ang) * r);
+    if (k >= 1) { q.ballA = ang; beginSpin(q); }
+  } else if (q.phase === 'spin') {
+    const sp = q.sp, t = q.t;
+    const th = sp.thD(t); st.g.rotation.y = th;
+    let ang, r, y;
+    if (t < sp.T1) {
+      // racing around the bowl: kick, top speed, then losing speed
+      ang = sp.a0 + sp.s * sp.Fat(t);
+      const u = t / sp.T1, w = sp.s * wShape(t, sp.T1);
+      r = st.trackR + Math.min(0.18, w * 0.012) - (u > 0.85 ? (u - 0.85) / 0.15 * 0.12 : 0);
+      y = trackY(st, br) + Math.min(0.12, w * 0.008);
+      q.rollAcc += w * dt;
+      if (q.rollAcc > 1.1) { q.rollAcc = 0; tone(rand(220, 300) + w * 12, 0.05, 'triangle', 0.035); }
+      if (u > 0.78 && !q.reached) { q.reached = true; sfx.reach(); if (q.stage === 2) { showBanner('LAST CHANCE', '', '#ffcc33', 1.2); laserPulse = 1; } }
+    } else if (t < sp.Tland) {
+      // drop off the track into the pocket ring and rattle over the frets
+      const x = (t - sp.T1) / sp.Tcd;
+      const rho = sp.rho1 + sp.delta * (1 - Math.pow(1 - x, 4)) + st.seg * 0.38 * Math.sin(x * Math.PI * 3) * Math.pow(1 - x, 2);
+      ang = th + rho;
+      const xd = Math.min(1, x / 0.16);
+      r = THREE.MathUtils.lerp(st.trackR, st.pocketR, easeOut(xd));
+      const f = (((rho % st.seg) + st.seg) % st.seg) / st.seg, nearFret = Math.min(f, 1 - f);
+      const hop = 0.3 * Math.pow(1 - x, 1.5) * Math.max(0, 1 - nearFret / 0.28);
+      y = st.y + br + (xd < 1 ? 0.26 * (1 - xd * xd) + Math.sin(xd * Math.PI) * 0.3 : 0) + hop;
+      const fi = Math.floor(rho / st.seg);
+      if (q.lastSeg !== null && fi !== q.lastSeg) { tone(rand(1700, 2300), 0.035, 'square', 0.06 * (1 - x) + 0.02); tone(rand(500, 700), 0.05, 'triangle', 0.05); }
+      q.lastSeg = fi;
+      if (xd < 1 && x + 0.02 > 0.16 && !q.landedSnd) { q.landedSnd = true; tone(900, 0.06, 'square', 0.07); }
+    } else {
+      ang = th + sp.target; r = st.pocketR; y = st.y + br;
+      if (!q.settled) { q.settled = true; tone(NOTE(84), 0.12, 'square', 0.07); shake(0.15, 0.06); }
+    }
+    B.set(Math.cos(ang) * r, y, -Math.sin(ang) * r);
+    if (t >= sp.Ttot) { q.phase = 'result'; q.t = 0; q.settled = false; q.landedSnd = false; resultFlash(q.pick, st); }
   } else if (q.phase === 'result') {
-    const m = discSegMats[q.pick.i]; m.emissiveIntensity = Math.floor(q.t * 10) % 2 ? 2.5 : 0.5;
-    if (q.t > 2.2) {
-      m.emissiveIntensity = 0.55; jpBallMesh.visible = false;
-      const w = q.pick; jpSeq = null;
+    const m = st.mats[q.pick.i]; m.emissiveIntensity = Math.floor(q.t * 10) % 2 ? 2.8 : 0.5;
+    if (q.pick.k === 'up' && q.t > 1.3) { m.emissiveIntensity = 0.6; q.phase = 'climb'; q.t = 0; }
+    else if (q.pick.k !== 'up' && q.t > 2.4) {
+      m.emissiveIntensity = 0.6; jpBallMesh.visible = false;
+      const w = q.pick; jpSeq = null; showStages(-1); document.body.classList.remove('jpmode');
       applyJpResult(w);
     }
+  } else if (q.phase === 'climb') {
+    const nx = STAGES[q.stage + 1];
+    if (q.climbA === undefined) q.climbA = Math.atan2(-B.z, B.x);
+    const k = Math.min(1, q.t / 1.9), e = 0.5 - Math.cos(k * Math.PI) / 2;
+    const ang = q.climbA + e * Math.PI * 5;
+    const r = k < 0.5 ? THREE.MathUtils.lerp(st.pocketR, 0.62, k * 2) : THREE.MathUtils.lerp(0.62, nx.trackR, (k - 0.5) * 2);
+    B.set(Math.cos(ang) * r, st.y + br + (trackY(nx, br) - st.y - br) * e, -Math.sin(ang) * r);
+    if (Math.random() < 0.6) burst(B.x, B.y, B.z + TOWER_Z, 2, nx.col, 1.2, 1);
+    if (k >= 1) { q.stage++; q.ballA = ang; q.climbA = undefined; showStages(q.stage); beginSpin(q); }
   }
+  // roll the ball
+  const dist = B.distanceTo(_prevB); if (dist > 0 && dist < 2) { jpBallMesh.rotation.x += dist / br; jpBallMesh.rotation.z += dist / br * 0.3; }
 }
-function resultFlash(w) {
-  const col = { grand: '#ffcc33', major: '#ff2fa8', mini: '#18e0ff', sjp: '#ff5a1f', ball: '#7cff4f', coins: '#ffffff', tower: '#1f6fff' }[w.kind];
-  const title = w.kind === 'coins' ? `+${w.amount} COIN` : w.kind === 'ball' ? 'BALL +1' : w.kind === 'tower' ? 'MEGA TOWER!!' : w.kind === 'sjp' ? 'SJP CHANCE!!' : `${w.label}!!`;
-  showBanner(title, w.kind === 'sjp' ? 'SUPER JACKPOT への挑戦権' : '', col, 2.2);
-  if (w.kind === 'coins' || w.kind === 'ball') sfx.bonus(); else sfx.jp();
-  for (let i = 0; i < 6; i++) after(i * 0.12, () => burst(rand(-2, 2), DISC_Y + 0.5, TOWER_Z + rand(-2, 2), 40, col, 5, 5));
-  shake(0.4, 0.15);
+const _prevB = new THREE.Vector3();
+const JP_COL = { grand: '#ffcc33', major: '#ff2fa8', mini: '#18e0ff', sjp: '#ff5a1f', ball: '#7cff4f', coins: '#ffffff', tower: '#1f6fff', mega: '#1f6fff', up: '#b46bff', alljp: '#c21bff' };
+function resultFlash(w, st) {
+  const col = JP_COL[w.k];
+  const big = w.k === 'sjp' || w.k === 'grand' || w.k === 'alljp';
+  if (w.k === 'up') {
+    const nx = st.idx + 1;
+    if (nx === 2) showBanner('FINAL STAGE!!', 'SUPER JACKPOT 射程圏内！！', '#ffcc33', 2.0);
+    else showBanner('STAGE UP!!', 'GRAND のチャンス！', '#ff2fa8', 1.8);
+    [72, 76, 79, 84, 88, 91].forEach((n, i) => tone(NOTE(n + nx * 2), 0.14, 'square', 0.07, i * 0.06));
+    screenFlash(STAGES[nx].col, 0.35); laserPulse = 1; shake(0.3, 0.12);
+  } else {
+    const title = w.k === 'coins' ? `+${fmt(w.a)} COIN` : w.k === 'ball' ? 'BALL ×2' : w.k === 'tower' ? 'MEGA TOWER!!' : w.k === 'mega' ? 'MEGA TOWER ×3!!' : w.k === 'alljp' ? 'ALL JACKPOT!!!' : w.k === 'sjp' ? 'SUPER JACKPOT!!!' : `${w.l}!!`;
+    showBanner(title, w.k === 'alljp' ? 'MINI + MAJOR + GRAND 総取り！' : '', col, 2.4);
+    if (w.k === 'coins' || w.k === 'ball') sfx.bonus(); else sfx.jp();
+    shake(big ? 0.9 : 0.4, big ? 0.3 : 0.15);
+    if (big) { screenFlash('#fff6d0', 0.9); laserPulse = 1.5; for (let i = 0; i < 14; i++) after(i * 0.16, () => burst(rand(-5, 5), st.y + rand(-3, 3), TOWER_Z + rand(-2, 3), 60, [col, '#ffffff', '#ffcc33'][i % 3], 7, 7)); }
+  }
+  for (let i = 0; i < 6; i++) after(i * 0.12, () => burst(rand(-2, 2), st.y + 0.5, TOWER_Z + rand(-2, 2), 40, col, 5, 5));
 }
 function applyJpResult(w) {
-  if (w.kind === 'sjp') { after(0.4, () => openLadder()); return; }
   rouletteOpen = false;
-  if (w.kind === 'coins') payCoins(w.amount);
-  else if (w.kind === 'ball') dropBall();
-  else if (w.kind === 'tower') after(0.5, () => { showBanner('MEGA TOWER', '超巨大タワー降臨！', '#1f6fff', 2.2); spawnTower(rand(-3, 3), 1.7, 0, randi(55, 75), 19); sfx.jp(); shake(0.6, 0.2); });
-  else after(0.6, () => jackpotWin(w.kind));
-  after(3, openRouletteIfQueued);
-}
-function openRouletteModalOld() {
-  openModal(`
-    <h2>JACKPOT CHANCE</h2>
-    <div class="sub">タップしてルーレットを回そう</div>
-    <div class="wheelwrap"><div class="ptr"></div><canvas id="wheel" width="760" height="760"></canvas></div>
-    <div class="result" id="wres"></div>
-    <button class="cta" id="spinBtn">SPIN!</button>`, false);
-  const cv = $('#wheel'); let rot = -Math.PI / 2 - (Math.PI * 2 / WHEEL.length) / 2; drawWheel(cv, rot);
-  $('#spinBtn').onclick = () => {
-    $('#spinBtn').disabled = true; $('#spinBtn').style.opacity = 0.4;
-    const pick = pickW(WHEEL.map((w, i) => ({ ...w, i })));
-    const seg = (Math.PI * 2) / WHEEL.length;
-    const targetMod = -Math.PI / 2 - (pick.i + 0.5) * seg + rand(-0.35, 0.35) * seg;
-    const start = rot;
-    let end = targetMod; while (end < start + Math.PI * 2 * 6) end += Math.PI * 2;
-    const t0 = performance.now(), dur = 5200; let lastSeg = -1;
-    const anim = (now) => {
-      const k = clamp((now - t0) / dur, 0, 1), e = 1 - Math.pow(1 - k, 4);
-      rot = start + (end - start) * e; drawWheel(cv, rot);
-      const sNow = Math.floor((rot + Math.PI / 2) / seg); if (sNow !== lastSeg) { lastSeg = sNow; sfx.wheelTick(); }
-      if (k < 1) requestAnimationFrame(anim);
-      else rouletteResult(pick);
-    };
-    requestAnimationFrame(anim);
-  };
-}
-function rouletteResult(w) {
-  const res = $('#wres');
-  let close = () => { closeModal(); rouletteOpen = false; after(0.5, openRouletteIfQueued); };
-  if (w.kind === 'coins') {
-    res.textContent = `+${w.amount} COIN`; sfx.bonus();
-    setTimeout(() => { close(); payCoins(w.amount); }, 1400);
-  } else if (w.kind === 'sjp') {
-    res.textContent = 'SJP CHANCE!!'; res.style.color = '#ff5a1f'; sfx.jp();
-    setTimeout(() => openLadder(), 1500);
-  } else if (w.kind === 'ball') {
-    res.textContent = 'BALL +1 !'; sfx.bonus();
-    setTimeout(() => { close(); dropBall(); }, 1400);
-  } else {
-    const amt = Math.floor(S.jp[w.kind]);
-    res.textContent = `${w.label} JACKPOT ${fmt(amt)}`; res.style.color = w.color;
-    sfx.jp();
-    setTimeout(() => { close(); jackpotWin(w.kind); }, 1600);
-  }
+  let wait = 3;
+  if (w.k === 'coins') payCoins(w.a);
+  else if (w.k === 'ball') for (let i = 0; i < (w.n || 1); i++) after(0.4 + i * 1.4, dropBall);
+  else if (w.k === 'tower') after(0.5, () => { showBanner('MEGA TOWER', '超巨大タワー降臨！', '#1f6fff', 2.2); spawnTower(rand(-3, 3), 1.7, 0, randi(55, 75), 19); sfx.jp(); shake(0.6, 0.2); });
+  else if (w.k === 'mega') {
+    showBanner('MEGA TOWER ×3', '超巨大タワーが3本降臨！！', '#1f6fff', 2.4);
+    [-4.3, 0, 4.3].forEach((x, i) => after(0.5 + i * 0.7, () => { spawnTower(x, 1.6, 0, randi(55, 75), 19); sfx.jp(); shake(0.6, 0.2); }));
+    wait = 4;
+  } else if (w.k === 'alljp') {
+    ['mini', 'major', 'grand'].forEach((k, i) => after(0.6 + i * 2.4, () => jackpotWin(k)));
+    wait = 8;
+  } else after(0.6, () => jackpotWin(w.k));
+  after(wait, openRouletteIfQueued);
 }
 function jackpotWin(kind) {
   const amt = Math.floor(S.jp[kind]);
   S.jp[kind] = JP_BASE[kind]; S.jpHits[kind]++;
   const col = { mini: '#18e0ff', major: '#ff2fa8', grand: '#ffcc33', sjp: '#ff5a1f' }[kind];
   showBanner(kind === 'sjp' ? 'SUPER JACKPOT!!!' : `${kind.toUpperCase()} JACKPOT!!`, `${fmt(amt)} COIN 獲得`, col, kind === 'sjp' ? 5 : 3.4);
-  if (kind === 'sjp' || kind === 'grand') { timers.fever = Math.max(timers.fever, kind === 'sjp' ? 30 : 15); feverAcc = 0; }
+  if (kind === 'sjp' || kind === 'grand') { timers.fever = Math.max(timers.fever, kind === 'sjp' ? 30 : 15); feverAcc = 0; screenFlash(col, 0.6); laserPulse = 1.5; }
   sfx.jp(); setTimeout(() => sfx.jp(), 1200);
   shake(1.2, 0.35);
   const el = $(`.jp.${kind}`); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
   for (let i = 0; i < 10; i++) after(i * 0.15, () => burst(rand(-3, 3), rand(3, 7), rand(-3, 2), 60, [col, '#ffffff', '#ffcc33'][i % 3], 7, 8));
   payCoins(amt);
-}
-
-// ---------- SJP ladder ----------
-const LADDER = [
-  { p: 0.8, fail: 'mini' }, { p: 0.7, fail: 'mini' }, { p: 0.6, fail: 'major' }, { p: 0.55, fail: 'major' }, { p: 0.5, fail: 'grand' },
-];
-function openLadder() {
-  let step = 0, busy = false;
-  const render = (msg = '') => {
-    const lamps = ['SJP', 'STAGE 4', 'STAGE 3', 'STAGE 2', 'STAGE 1'].map((l, i) => {
-      const idx = 4 - i; const cls = idx < step ? 'lit' : idx === step ? 'cur' : '';
-      return `<div class="lad ${cls} ${idx === 4 ? 'top' : ''}">${l}<small>${idx === 4 ? fmt(S.jp.sjp) : `失敗でも ${LADDER[idx + 1] ? LADDER[idx].fail.toUpperCase() : ''}`}</small></div>`;
-    }).join('');
-    $('#modal .box').innerHTML = `<h2 style="color:#ffb38a;text-shadow:0 0 16px #ff5a1f">SJP CHALLENGE</h2>
-      <div class="sub">5段階すべて突破で SUPER JACKPOT！　途中で落ちても JP 確定</div>
-      <div class="ladder">${lamps}</div><div class="result" id="lres">${msg}</div>
-      <button class="cta" id="ladBtn" style="background:linear-gradient(90deg,#ff5a1f,#ff2fa8)">CHALLENGE!</button>`;
-    $('#ladBtn').onclick = go;
-  };
-  const finish = (kind) => {
-    setTimeout(() => { closeModal(); rouletteOpen = false; jackpotWin(kind); after(4, openRouletteIfQueued); }, 1600);
-  };
-  const go = () => {
-    if (busy) return; busy = true;
-    $('#ladBtn').disabled = true; $('#ladBtn').style.opacity = 0.4;
-    const cur = document.querySelector('.lad.cur');
-    let k = 0; const iv = setInterval(() => { cur && cur.classList.toggle('flash'); sfx.tick(); k++; }, 90);
-    const ok = Math.random() < LADDER[step].p;
-    setTimeout(() => {
-      clearInterval(iv);
-      if (ok) {
-        step++; sfx.bonus(); shake(0.2, 0.1);
-        if (step >= 5) { render('SUPER JACKPOT!!!'); finish('sjp'); }
-        else { busy = false; render(`STAGE ${step} CLEAR!`); }
-      } else {
-        const kind = LADDER[step].fail; sfx.miss();
-        render(`${kind.toUpperCase()} JACKPOT 確定`); $('#ladBtn').style.display = 'none'; finish(kind);
-      }
-    }, 1500 + step * 300);
-  };
-  openModal('', false); render();
 }
 
 // ---------- UI ----------
@@ -1839,6 +1883,6 @@ async function boot() {
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(); });
 window.addEventListener('pagehide', saveState);
-window.NP = { get payQ() { return payQ; }, stepPhysics: () => stepPhysics(), syncMeshes: () => syncMeshes(), scene, camera, THREE, jpTest: () => { rouletteQueue++; openRouletteIfQueued(); }, get world() { return world; }, render: () => composer.render(), megaTowerEvent: () => megaTowerEvent(), towerRush: () => towerRush(), get S() { return S; }, objs, gate, timers, reels, slot, applyBonus: (id) => applyBonus(id), openLadder: () => { rouletteOpen = true; openLadder(); }, dropBall, payCoins, jackpotWin, get aim() { return aimX; }, set aim(v) { aimX = v; } };
+window.NP = { get payQ() { return payQ; }, stepPhysics: () => stepPhysics(), syncMeshes: () => syncMeshes(), scene, camera, THREE, jpTest: () => { rouletteQueue++; openRouletteIfQueued(); }, get world() { return world; }, render: () => composer.render(), megaTowerEvent: () => megaTowerEvent(), towerRush: () => towerRush(), get S() { return S; }, objs, gate, timers, reels, slot, applyBonus: (id) => applyBonus(id), jpRig, STAGES, dropBall, payCoins, jackpotWin, get aim() { return aimX; }, set aim(v) { aimX = v; } };
 requestAnimationFrame(loop);
 boot();
