@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#05010d">
+<title>NEON PUSHER</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=M+PLUS+Rounded+1c:wght@500;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+    "rapier": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.14.0/rapier.es.js"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <div class="top">
+    <div class="left">
+      <div class="panel coin">
+        <div class="lbl">COIN</div>
+        <div id="wallet" class="big">0</div>
+        <div id="regen" class="sub"></div>
+      </div>
+      <button id="bankBtn" class="panel btn bank" aria-label="BANK">
+        <svg viewBox="0 0 24 24"><path d="M3 9.5 12 4l9 5.5M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20.5h18"/></svg>
+        <div>
+          <div class="lbl">BANK</div>
+          <div id="bankVal" class="mid">0</div>
+        </div>
+      </button>
+    </div>
+
+    <div class="center">
+      <div id="jpBoard" class="panel">
+        <div class="jp sjp"><span>SUPER JACKPOT</span><b id="jpSjp">0</b></div>
+        <div class="jp grand"><span>GRAND</span><b id="jpGrand">0</b></div>
+        <div class="jp major"><span>MAJOR</span><b id="jpMajor">0</b></div>
+        <div class="jp mini"><span>MINI</span><b id="jpMini">0</b></div>
+      </div>
+      <div class="row2">
+        <div id="stock" class="panel"><span class="lbl">STOCK</span><i></i><i></i><i></i><i></i><i></i></div>
+        <div id="gems" class="panel"><span class="lbl">GEM</span></div>
+      </div>
+    </div>
+
+    <div class="right">
+      <div class="panel lv">
+        <div class="lbl">LEVEL <b id="lv">1</b></div>
+        <div class="bar"><i id="expBar"></i></div>
+      </div>
+      <div class="btns">
+        <button id="autoBtn" class="iconbtn" aria-label="AUTO">
+          <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5M4 20v-4.5h4.5"/></svg>
+          <span>AUTO</span>
+        </button>
+        <button id="soundBtn" class="iconbtn" aria-label="SOUND">
+          <svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="mute" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+        </button>
+        <button id="misBtn" class="iconbtn" aria-label="MISSION">
+          <svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M3.5 6l1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/></svg>
+          <span id="misBadge">0/3</span>
+        </button>
+        <button id="menuBtn" class="iconbtn" aria-label="MENU">
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+  <div id="status"></div>
+  <div id="hint">タップでコイン投入 ／ 長押しで連射　CHANCEリングを通すとスロット！</div>
+</div>
+
+<div id="pops"></div>
+<div id="winMeter"><span>WIN</span><b>0</b></div>
+<div id="banner"><div class="t"></div><div class="s"></div></div>
+
+<div id="modal" class="hidden"><div class="box"></div></div>
+
+<div id="loading">
+  <div class="logo">NEON<br>PUSHER</div>
+  <div id="loadMsg">LOADING…</div>
+</div>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>
