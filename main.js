@@ -65,7 +65,7 @@ function saveState() {
   if (!S || !ready) return;
   S.lastSeen = Date.now();
   S.field = serializeField();
-  S.pending = payQ.reduce((a, q) => a + q.n, 0);
+  S.pending = payQ.reduce((a, q) => a + q.n, 0) + flood.length + floodSrc.reduce((a, f) => a + f.n, 0);
   S.phase = pusherPhase;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) { /* storage full / private */ }
 }
@@ -430,6 +430,79 @@ function updateTray(dt, ci) {
   return ci;
 }
 
+// ---------- COIN FLOOD: collapsed towers gush a wave of coins across the field and over the edge ----------
+// (cheap kinematic coins so thousands can flow without loading the physics engine)
+const FLOOD_MAX = 1600;
+const flood = [], floodSrc = [];
+let floodPopAcc = 0, floodPopT = 0, floodClinkT = 0;
+function surfY(z) {
+  if (z < WALL_Z) return UPPER_Y;
+  if (z < pusherZ + PUSH_HALF_D) return PUSH_H;
+  return 0;
+}
+// src: { n, x, y, z, ax, ay, az (axis to spread along), vx, vz, rate }
+function floodFrom(n, src) { if (n > 0) floodSrc.push({ n, rate: Math.min(1100, 160 + n * 1.1), acc: 0, ...src }); }
+function floodEmit(x, y, z, vx, vy, vz) {
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rand(0, 6), rand(0, 6), rand(0, 6)));
+  const flat = new THREE.Quaternion().setFromEuler(new THREE.Euler(rand(-0.35, 0.35), rand(0, 6), rand(-0.35, 0.35)));
+  flood.push({ x, y, z, vx, vy, vz, q, flat, h: 0.1 + Math.random() * Math.random() * 0.55, drift: rand(1.2, 2.6), w: rand(6, 14), g: false });
+}
+const _fq2 = new THREE.Quaternion(), _fe2 = new THREE.Euler(), _fv = new THREE.Vector3();
+function updateFlood(dt, ci) {
+  dt = Math.min(dt, 0.05);
+  // emit from active sources
+  for (let s = floodSrc.length - 1; s >= 0; s--) {
+    const f = floodSrc[s];
+    f.acc += f.rate * dt;
+    while (f.acc >= 1 && f.n > 0 && flood.length < FLOOD_MAX) {
+      f.acc -= 1; f.n--;
+      const k = Math.random();
+      const x = f.x + (f.ax || 0) * k + rand(-1.1, 1.1), z = f.z + (f.az || 0) * k + rand(-0.9, 0.9);
+      const y = Math.max(f.y + (f.ay || 0) * k + rand(0, 0.6), surfY(z) + 0.15);
+      floodEmit(x, y, z, (f.vx || 0) + rand(-3.2, 3.2), rand(0.5, 4.5), (f.vz || 0) + rand(0.6, 3.8));
+    }
+    if (f.acc > 2) f.acc = 2;
+    if (f.n <= 0) floodSrc.splice(s, 1);
+  }
+  const mul = timers.x2 > 0 ? 2 : 1;
+  for (let i = flood.length - 1; i >= 0; i--) {
+    const p = flood[i];
+    p.vy -= 24 * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+    if (p.x > FIELD_W - 0.35) { p.x = FIELD_W - 0.35; p.vx = -Math.abs(p.vx) * 0.4; }
+    if (p.x < -FIELD_W + 0.35) { p.x = -FIELD_W + 0.35; p.vx = Math.abs(p.vx) * 0.4; }
+    if (p.z < UWALL_Z + 0.3) { p.z = UWALL_Z + 0.3; p.vz = Math.abs(p.vz); }
+    if (p.z <= FRONT_Z) {
+      const fy = surfY(p.z) + COIN_HH + p.h;
+      if (p.y < fy) {
+        if (p.y < fy - 0.6) { p.y = fy - 0.6; } // dropped off a ledge: settle quickly
+        p.y = fy; p.vy = p.vy < -3 ? -p.vy * 0.22 : 0;
+        p.vx *= Math.max(0, 1 - 2.2 * dt);
+        p.vz += (p.drift - p.vz) * Math.min(1, 1.4 * dt);
+        p.g = true;
+      } else p.g = false;
+    } else p.g = false;
+    if (p.g) p.q.slerp(p.flat, Math.min(1, dt * 7));
+    else { _fq2.setFromEuler(_fe2.set(p.w * dt, p.w * dt * 0.6, 0)); p.q.multiply(_fq2); }
+    if (p.y < -0.7) {
+      flood.splice(i, 1);
+      const win = Math.abs(p.x) < WIN_HALF || timers.wall > 0;
+      if (win) { credit(mul); mission('win', 1); floodPopAcc += mul; trayDrop(p.x, p.z); }
+      continue;
+    }
+    if (ci < COIN_INST - 2) { _fv.set(p.x, p.y, p.z); _m.compose(_fv, p.q, _one); coinMesh.setMatrixAt(ci++, _m); }
+  }
+  floodPopT -= dt; floodClinkT -= dt;
+  if (floodPopAcc > 0 && floodPopT <= 0) {
+    _fv.set(rand(-3, 3), -0.3, FRONT_Z + 0.4);
+    popAt(_fv, '+' + floodPopAcc, floodPopAcc >= 20 ? 'big' : '');
+    burst(_fv.x, _fv.y, _fv.z, Math.min(30, 4 + floodPopAcc), '#ffcc33', 3, 3);
+    floodPopAcc = 0; floodPopT = 0.18;
+  }
+  if (flood.length > 20 && floodClinkT <= 0) { sfx.clink(); floodClinkT = 0.05; }
+  return ci;
+}
+
 // ---------- NEON TOWER (3D JP lottery) ----------
 const TOWER_Z = UWALL_Z - 3.1;
 const TOWER_BASE = 10.4, DISC_Y = 15.6, DISC_R = 2.8;
@@ -550,7 +623,7 @@ function updateParticles(dt) {
 // ---------- Instanced coin meshes ----------
 const coinGeo = new THREE.CylinderGeometry(COIN_R, COIN_R, COIN_HH * 2, 32);
 const bigGeo = new THREE.CylinderGeometry(BIG_R, BIG_R, BIG_HH * 2, 36);
-const COIN_INST = 7000;
+const COIN_INST = 9000;
 const coinMesh = new THREE.InstancedMesh(coinGeo, [goldSideMat, goldFaceMat, goldFaceMat], COIN_INST);
 const bigMesh = new THREE.InstancedMesh(bigGeo, [bigSideMat, bigFaceMat, bigFaceMat], 80);
 for (const m of [coinMesh, bigMesh]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; m.count = 0; scene.add(m); }
@@ -656,7 +729,7 @@ function collapseTower(i) {
   _tq.set(r.x, r.y, r.z, r.w);
   const total = o.layers * o.cols;
   const room = Math.max(0, COIN_CAP + 80 - countCoins());
-  const phys = Math.min(total, room, 260);
+  const phys = Math.min(total, room + 60, 240);
   const leftover = total - phys;
   world.removeRigidBody(o.body); objs.splice(i, 1);
   const HX = hexOf(o.cols);
@@ -678,8 +751,9 @@ function collapseTower(i) {
   }
   // the rest keeps pouring out of the wreck over the next seconds
   if (leftover > 0) {
-    const hh = Math.max(1, o.layers * LAYER_H * 0.6);
-    queuePay(leftover, { x: [t.x - 1.6, t.x + 1.6], y: [t.y + 0.5, t.y + hh], z: [t.z - 1.2, t.z + 1.2], big: leftover > 300 ? 8 : 0, v: { x: lv.x, z: Math.max(lv.z, 0.5) } });
+    _tl.set(0, o.layers * LAYER_H, 0).applyQuaternion(_tq);
+    floodFrom(leftover, { x: t.x, y: t.y, z: t.z, ax: _tl.x, ay: _tl.y, az: _tl.z, vx: lv.x * 0.6, vz: Math.max(0, lv.z) });
+    if (!silent && total >= 250) showBanner('COIN FLOOD!!', 'タワー崩壊！コインが溢れ出す！', '#ffcc33', 1.8);
   }
   sfx.crash(total);
   shake(Math.min(1.2, 0.3 + total / 300), Math.min(0.4, 0.08 + total / 1200));
@@ -956,9 +1030,10 @@ function processPayQ(dt) {
     let k = 0;
     while (overAcc >= 1 && payQ.length) {
       overAcc -= 1; k++;
+      if (flood.length >= FLOOD_MAX) { overAcc = 0; break; }
       const q = payQ[payQ.length - 1]; q.n--; if (q.n <= 0) payQ.pop();
-      credit(1);
-      if (k % 2 === 0) trayDrop(rand(-WIN_HALF, WIN_HALF), FRONT_Z + rand(0.1, 0.5));
+      const v = q.v || { x: 0, z: 1 };
+      floodEmit(rand(q.x[0], q.x[1]), rand(q.y[0], q.y[1]), rand(q.z[0], q.z[1]), v.x * rand(0.5, 1.2) + rand(-1, 1), rand(0, 1.5), (v.z || 1) * rand(0.6, 1.4) + rand(0, 1));
     }
     if (k) { if (Math.random() < 0.5) sfx.clink(); chuteGlow = 0.4; }
   } else overAcc = 0;
@@ -1595,6 +1670,7 @@ function syncMeshes() {
     else if (o.kind === 'big') { _m.compose(_v, _qq, _one); bigMesh.setMatrixAt(bi++, _m); }
     else { o.mesh.position.copy(_v); o.mesh.quaternion.copy(_qq); }
   }
+  ci = updateFlood(lastDt, ci);
   ci = updateTray(lastDt, ci);
   coinMesh.count = ci; bigMesh.count = bi;
   coinMesh.instanceMatrix.needsUpdate = true; bigMesh.instanceMatrix.needsUpdate = true;
