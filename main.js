@@ -18,7 +18,8 @@ const fmt = (n) => Math.floor(n).toLocaleString('en-US');
 const pickW = (arr) => { const t = arr.reduce((s, a) => s + a.w, 0); let r = Math.random() * t; for (const a of arr) { if ((r -= a.w) < 0) return a; } return arr[arr.length - 1]; };
 
 // ---------- Machine dimensions ----------
-const FIELD_W = 4.0;          // inner half width
+const FIELD_W = 7.0;          // inner half width
+const XR = FIELD_W - 0.6;     // usable x range for spawning
 const FRONT_Z = 4.0;          // front edge
 const BACK_Z = -11.5;
 const PUSH_HALF_D = 2.0, PUSH_H = 1.0;
@@ -30,16 +31,16 @@ const UPZ_MIN = -8.7, UPZ_MAX = -7.5;
 const UWALL_Z = -9.0;         // upper back wall front face
 const DROP_Z = -8.2, DROP_Y = 6.4;
 const GATE_Y = 4.9;
-const WIN_HALF = 3.1;         // centre win zone, corners = OUT
+const WIN_HALF = 5.9;         // centre win zone, corners = OUT
 const COIN_R = 0.42, COIN_HH = 0.075;
 const BIG_R = 0.64, BIG_HH = 0.11;
 const BALL_R = 0.72;
-const COIN_CAP = 560;
+const COIN_CAP = 470;
 const GEM_COLORS = ['#ff3b5c', '#ffcc33', '#7cff4f', '#18e0ff', '#b46bff'];
 
 // ---------- Save state ----------
 const SAVE_KEY = 'neonpusher.v1';
-const LAYOUT = 2;
+const LAYOUT = 3;
 const JP_BASE = { mini: 100, major: 500, grand: 3000, sjp: 20000 };
 const defaultState = () => ({
   wallet: 200, bank: 0, level: 1, exp: 0,
@@ -112,6 +113,19 @@ const sfx = {
     seq.forEach((n, i) => { tone(NOTE(n), 0.22, 'square', 0.07, i * 0.11); tone(NOTE(n - 12), 0.22, 'triangle', 0.08, i * 0.11); });
   },
   wheelTick() { tone(1400, 0.02, 'square', 0.04); },
+  crash(n) {
+    if (!AC.ctx || !S.sound) return;
+    const dur = Math.min(2.2, 0.6 + n / 200);
+    const buf = AC.ctx.createBuffer(1, AC.ctx.sampleRate * dur, AC.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) { const k = i / d.length; d[i] = (Math.random() * 2 - 1) * Math.pow(1 - k, 2) * (0.5 + 0.5 * Math.sin(i * 0.02 * (1 + Math.random()))); }
+    const src = AC.ctx.createBufferSource(); src.buffer = buf;
+    const f = AC.ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 3200; f.Q.value = 0.7;
+    const g = AC.ctx.createGain(); g.gain.value = Math.min(0.5, 0.15 + n / 800);
+    src.connect(f).connect(g).connect(AC.master); src.start();
+    for (let i = 0; i < Math.min(30, 6 + n / 10); i++) tone(rand(2500, 6000), 0.06, 'sine', 0.04, rand(0, dur * 0.8));
+    tone(80, 0.4, 'sine', 0.25, 0, 0.5);
+  },
 };
 
 // ---------- Renderer / scene ----------
@@ -141,16 +155,23 @@ composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
 let shakeT = 0, shakeAmp = 0;
+const _jt = new THREE.Vector3(), _jp = new THREE.Vector3(), _jl = new THREE.Vector3();
 function frameCamera() {
   const portrait = camera.aspect < 0.9;
   camTarget.y = portrait ? 5.0 : 4.4;
   const vf = THREE.MathUtils.degToRad(camera.fov);
   const hf = 2 * Math.atan(Math.tan(vf / 2) * camera.aspect);
-  const dW = (portrait ? 7.0 : 6.3) / Math.tan(hf / 2);
-  const dH = (portrait ? 10.5 : 8.7) / Math.tan(vf / 2);
+  const dW = (portrait ? 10.2 : 9.6) / Math.tan(hf / 2);
+  const dH = (portrait ? 10.5 : 9.3) / Math.tan(vf / 2);
   const d = Math.max(dW, dH);
   camera.position.copy(camTarget).addScaledVector(camDir, d);
-  camera.lookAt(camTarget);
+  if (camBlend > 0.001) {
+    const jt = _jt.set(0, DISC_Y - 1.0, TOWER_Z);
+    const jp = _jp.set(0, DISC_Y + (portrait ? 7.5 : 5.6), TOWER_Z + (portrait ? 12.5 : 9.5));
+    camera.position.lerp(jp, camBlend);
+    _jl.copy(camTarget).lerp(jt, camBlend);
+    camera.lookAt(_jl);
+  } else camera.lookAt(camTarget);
   camera.updateProjectionMatrix();
 }
 function resize() {
@@ -223,7 +244,7 @@ sun.position.set(3, 14, 8);
 sun.target.position.set(0, 0, -3);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1024, 1024);
-Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 12, bottom: -12, near: 2, far: 45 });
+Object.assign(sun.shadow.camera, { left: -10, right: 10, top: 13, bottom: -13, near: 2, far: 50 });
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.bias = -0.0006;
 scene.add(sun, sun.target);
@@ -333,7 +354,7 @@ const logoTex = canvasTex(1024, 192, (g, w, h) => {
   g.shadowColor = '#ff2fa8'; g.shadowBlur = 30; g.fillStyle = '#ffd6f0'; g.fillText('NEON PUSHER', w / 2, h / 2 + 6);
 });
 const logo = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 1.35), new THREE.MeshBasicMaterial({ map: logoTex, transparent: true, toneMapped: false, color: new THREE.Color(1.6, 1.6, 1.6) }));
-logo.position.set(0, 10.35, UWALL_Z + 0.05); cabinet.add(logo);
+logo.position.set(0, 10.35, UWALL_Z + 0.12); cabinet.add(logo);
 
 // Pusher
 const pusherGroup = new THREE.Group(); scene.add(pusherGroup);
@@ -376,6 +397,62 @@ const gateLabelTex = canvasTex(256, 64, (g, w, h) => {
 const gateLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: gateLabelTex, transparent: true, toneMapped: false, depthWrite: false }));
 gateLabel.scale.set(1.5, 0.375, 1); gateLabel.position.y = 0.45; gate.add(gateLabel);
 gate.position.set(0, GATE_Y, DROP_Z);
+
+// ---------- NEON TOWER (3D JP lottery) ----------
+const TOWER_Z = UWALL_Z - 3.1;
+const TOWER_BASE = 10.4, DISC_Y = 15.6, DISC_R = 2.8;
+const tower = new THREE.Group(); tower.position.set(0, 0, TOWER_Z); scene.add(tower);
+{
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 2.6, 1.4, 40), darkMetal); ped.position.y = TOWER_BASE; tower.add(ped);
+  const pedRing = new THREE.Mesh(new THREE.TorusGeometry(2.62, 0.07, 8, 64), neonMat('#ff2fa8', 3)); pedRing.rotation.x = Math.PI / 2; pedRing.position.y = TOWER_BASE - 0.68; tower.add(pedRing);
+  const pedRing2 = new THREE.Mesh(new THREE.TorusGeometry(1.72, 0.06, 8, 64), neonMat('#18e0ff', 3)); pedRing2.rotation.x = Math.PI / 2; pedRing2.position.y = TOWER_BASE + 0.7; tower.add(pedRing2);
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2;
+    const pl = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, DISC_Y - TOWER_BASE - 0.4, 10), chrome);
+    pl.position.set(Math.cos(a) * 1.55, (DISC_Y + TOWER_BASE) / 2 - 0.1, Math.sin(a) * 1.55); tower.add(pl);
+  }
+  class Helix extends THREE.Curve {
+    constructor(ph) { super(); this.ph = ph; }
+    getPoint(t, v = new THREE.Vector3()) { const a = this.ph + t * Math.PI * 2 * 3.2; return v.set(Math.cos(a) * 1.5, TOWER_BASE + 0.8 + t * (DISC_Y - TOWER_BASE - 1.4), Math.sin(a) * 1.5); }
+  }
+  tower.add(new THREE.Mesh(new THREE.TubeGeometry(new Helix(0), 320, 0.07, 8, false), neonMat('#18e0ff', 3)));
+  tower.add(new THREE.Mesh(new THREE.TubeGeometry(new Helix(Math.PI), 320, 0.07, 8, false), neonMat('#ff2fa8', 3)));
+}
+const coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#8a2bff').multiplyScalar(1.4), transparent: true, opacity: 0.35, toneMapped: false, depthWrite: false });
+const towerCore = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, DISC_Y - TOWER_BASE, 24, 1, true), coreMat);
+towerCore.position.y = (DISC_Y + TOWER_BASE) / 2; tower.add(towerCore);
+// spinning JP disc
+const disc = new THREE.Group(); disc.position.y = DISC_Y; tower.add(disc);
+const discBase = new THREE.Mesh(new THREE.CylinderGeometry(DISC_R + 0.15, DISC_R - 0.3, 0.35, 64), chrome); discBase.position.y = -0.2; disc.add(discBase);
+const WSEG = (Math.PI * 2) / 11;
+const discSegMats = [];
+const towerBulbs = [];
+function buildDisc() {
+  WHEEL.forEach((w, i) => {
+    const m = new THREE.MeshStandardMaterial({ color: w.color, emissive: w.color, emissiveIntensity: 0.55, metalness: 0.3, roughness: 0.35 });
+    discSegMats.push(m);
+    const seg = new THREE.Mesh(new THREE.CircleGeometry(DISC_R, 16, i * WSEG, WSEG), m);
+    seg.rotation.x = -Math.PI / 2; seg.position.y = 0.0; disc.add(seg);
+    const lt = canvasTex(256, 64, (g, W, H) => { g.font = '900 44px Orbitron, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.shadowColor = '#000'; g.shadowBlur = 8; g.fillText(w.label, W / 2, H / 2); });
+    const lbl = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.375), new THREE.MeshBasicMaterial({ map: lt, transparent: true, toneMapped: false, depthWrite: false }));
+    const th = (i + 0.5) * WSEG;
+    lbl.position.set(Math.cos(th) * 1.95, 0.02, -Math.sin(th) * 1.95); lbl.rotation.set(-Math.PI / 2, 0, th); disc.add(lbl);
+    const pa = i * WSEG;
+    const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.35, 8), chrome); peg.position.set(Math.cos(pa) * (DISC_R - 0.2), 0.17, -Math.sin(pa) * (DISC_R - 0.2)); disc.add(peg);
+    const pocket = new THREE.Mesh(new THREE.CircleGeometry(0.36, 24), new THREE.MeshBasicMaterial({ color: 0x1a0833 })); pocket.rotation.x = -Math.PI / 2;
+    pocket.position.set(Math.cos(th) * 1.05, 0.01, -Math.sin(th) * 1.05); disc.add(pocket);
+  });
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 0.3, 32), chrome); hub.position.y = 0.15; disc.add(hub);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(DISC_R + 0.05, 0.1, 10, 96), neonMat('#ffcc33', 2.6)); rim.rotation.x = Math.PI / 2; rim.position.y = 0.1; tower.add(rim); rim.position.y = DISC_Y + 0.1;
+  for (let k = 0; k < 20; k++) {
+    const a = (k / 20) * Math.PI * 2;
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), neonMat('#ffcc33', 2.5));
+    b.position.set(Math.cos(a) * (DISC_R + 0.3), DISC_Y - 0.15, Math.sin(a) * (DISC_R + 0.3)); tower.add(b); towerBulbs.push(b);
+  }
+  const crown = canvasTex(1024, 160, (g, W, H) => { g.font = '900 110px Orbitron, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.shadowColor = '#ffcc33'; g.shadowBlur = 30; g.fillStyle = '#fff4c2'; g.fillText('JP TOWER', W / 2, H / 2); });
+  const cr = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 0.8), new THREE.MeshBasicMaterial({ map: crown, transparent: true, toneMapped: false, depthWrite: false, color: new THREE.Color(1.5, 1.5, 1.5) }));
+  cr.position.set(0, DISC_Y + 1.6, -1.2); tower.add(cr);
+}
 
 // Background ambience
 {
@@ -441,7 +518,7 @@ function updateParticles(dt) {
 // ---------- Instanced coin meshes ----------
 const coinGeo = new THREE.CylinderGeometry(COIN_R, COIN_R, COIN_HH * 2, 32);
 const bigGeo = new THREE.CylinderGeometry(BIG_R, BIG_R, BIG_HH * 2, 36);
-const coinMesh = new THREE.InstancedMesh(coinGeo, [goldSideMat, goldFaceMat, goldFaceMat], COIN_CAP + 350);
+const coinMesh = new THREE.InstancedMesh(coinGeo, [goldSideMat, goldFaceMat, goldFaceMat], 4000);
 const bigMesh = new THREE.InstancedMesh(bigGeo, [bigSideMat, bigFaceMat, bigFaceMat], 80);
 for (const m of [coinMesh, bigMesh]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; m.count = 0; scene.add(m); }
 
@@ -462,11 +539,11 @@ let world, pusherBody, upperBody;
 const objs = [];
 let pusherPhase = 0, pusherZ = (PZ_MIN + PZ_MAX) / 2, upperZ = (UPZ_MIN + UPZ_MAX) / 2;
 let silent = false;
-const KINDS = ['coin', 'big', 'gem', 'ball'];
+const KINDS = ['coin', 'big', 'gem', 'ball', 'tower'];
 
 function initPhysics() {
   world = new RAPIER.World({ x: 0, y: -24, z: 0 });
-  world.timestep = 1 / 60;
+  world.timestep = 1 / 50;
   const fixed = (hx, hy, hz, x, y, z, fr = 0.3) =>
     world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(fr).setRestitution(0.05));
   const midZ = (FRONT_Z + BACK_Z) / 2, halfL = (FRONT_Z - BACK_Z) / 2;
@@ -502,6 +579,63 @@ function spawn(kind, x, y, z, o = {}) {
   objs.push(ob);
   return ob;
 }
+// ---------- Coin towers ----------
+const HEX7 = [[0, 0]].concat([0, 1, 2, 3, 4, 5].map((k) => [Math.cos(k * Math.PI / 3) * COIN_R * 1.98, Math.sin(k * Math.PI / 3) * COIN_R * 1.98]));
+const LAYER_H = COIN_HH * 2 + 0.004;
+function towerCollider(o) {
+  const h = o.layers * LAYER_H;
+  const r = o.cols === 1 ? COIN_R : COIN_R * 2.85;
+  const cd = RAPIER.ColliderDesc.cylinder(h / 2, r).setTranslation(0, h / 2, 0).setDensity(o.cols === 1 ? 1.2 : 0.55).setFriction(0.4).setRestitution(0.02);
+  if (o.col) world.removeCollider(o.col, true);
+  o.col = world.createCollider(cd, o.body);
+}
+function spawnTower(x, z, baseY, layers, cols = 7, q = null, exact = false) {
+  const y0 = exact ? baseY : surfaceY(x, z, baseY) + 0.02;
+  const bd = RAPIER.RigidBodyDesc.dynamic().setTranslation(x, y0, z).setRotation(q || { x: 0, y: 0, z: 0, w: 1 })
+    .setLinearDamping(0.2).setAngularDamping(0.5);
+  const body = world.createRigidBody(bd);
+  const o = { kind: 'tower', body, layers, cols, col: null, born: gameT, twist: Math.random() * 10, gem: 0, mesh: null, fresh: false, landed: true };
+  towerCollider(o);
+  objs.push(o);
+  if (!silent) { burst(x, y0 + layers * LAYER_H * 0.5, z, 30, '#ffcc33', 2, 4); sfx.clink(); }
+  return o;
+}
+function growTower(o, n) { o.layers = Math.min(90, o.layers + n); towerCollider(o); }
+const _tq = new THREE.Quaternion(), _tv = new THREE.Vector3(), _tw = new THREE.Vector3(), _tl = new THREE.Vector3();
+function collapseTower(i) {
+  const o = objs[i];
+  const t = o.body.translation(), r = o.body.rotation(), lv = o.body.linvel(), av = o.body.angvel();
+  _tq.set(r.x, r.y, r.z, r.w);
+  const total = o.layers * o.cols;
+  const room = Math.max(0, COIN_CAP + 80 - countCoins());
+  const phys = Math.min(total, room);
+  const leftover = total - phys;
+  const bigN = Math.floor(leftover / 10);
+  world.removeRigidBody(o.body); objs.splice(i, 1);
+  const step = total / Math.max(1, phys);
+  let acc = 0, made = 0;
+  for (let l = 0; l < o.layers; l++) {
+    for (let c = 0; c < o.cols; c++) {
+      acc += 1; if (acc < step) continue; acc -= step; if (made >= phys) break;
+      const off = HEX7[c];
+      _tl.set(off[0], COIN_HH + l * LAYER_H, off[1]).applyQuaternion(_tq);
+      const px = t.x + _tl.x, py = t.y + _tl.y, pz = t.z + _tl.z;
+      // velocity = linear + angular x r, plus a little scatter
+      const vx = lv.x + (av.y * _tl.z - av.z * _tl.y) + rand(-0.6, 0.6);
+      const vy = lv.y + (av.z * _tl.x - av.x * _tl.z) + rand(-0.2, 0.4);
+      const vz = lv.z + (av.x * _tl.y - av.y * _tl.x) + rand(-0.6, 0.6);
+      spawn('coin', px, py, pz, { q: { x: r.x, y: r.y, z: r.z, w: r.w }, v: { x: vx, y: vy, z: vz } });
+      made++;
+    }
+  }
+  for (let k = 0; k < bigN; k++) spawn('big', t.x + rand(-1, 1), t.y + rand(0.5, o.layers * LAYER_H), t.z + rand(-1, 1), { v: { x: lv.x, y: 0, z: lv.z } });
+  const rem = leftover - bigN * 10; if (rem > 0) credit(rem);
+  sfx.crash(total);
+  shake(Math.min(1.2, 0.3 + total / 300), Math.min(0.4, 0.08 + total / 1200));
+  burst(t.x, t.y + 1, t.z, Math.min(160, 30 + total / 3), '#ffcc33', 6, 6);
+  if (!silent && total >= 25) popCenter(`TOWER CRASH!!  ${total}枚`, 'combo');
+}
+
 function removeObj(i) {
   const ob = objs[i];
   world.removeRigidBody(ob.body);
@@ -513,37 +647,37 @@ function countCoins() { let n = 0; for (const o of objs) if (o.kind === 'coin' |
 function serializeField() {
   return objs.map((o) => {
     const t = o.body.translation(), r = o.body.rotation();
-    return [KINDS.indexOf(o.kind), +t.x.toFixed(3), +t.y.toFixed(3), +t.z.toFixed(3), +r.x.toFixed(4), +r.y.toFixed(4), +r.z.toFixed(4), +r.w.toFixed(4), o.gem];
+    return [KINDS.indexOf(o.kind), +t.x.toFixed(3), +t.y.toFixed(3), +t.z.toFixed(3), +r.x.toFixed(4), +r.y.toFixed(4), +r.z.toFixed(4), +r.w.toFixed(4), o.gem, o.layers || 0, o.cols || 0];
   });
 }
 function restoreField(arr) {
   for (const a of arr) {
     const kind = KINDS[a[0]]; if (!kind) continue;
     if (a[2] < -0.5) continue;
+    if (kind === 'tower') { spawnTower(a[1], a[3], a[2], a[9], a[10], { x: a[4], y: a[5], z: a[6], w: a[7] }, true); continue; }
     spawn(kind, a[1], a[2], a[3], { q: { x: a[4], y: a[5], z: a[6], w: a[7] }, gem: a[8] || 0 });
   }
 }
 function buildFreshField() {
-  for (let layer = 0; layer < 2; layer++) {
-    for (let x = -3.45; x <= 3.46; x += 0.87) {
-      for (let z = -0.2; z <= 3.3; z += 0.87) {
-        spawn('coin', x + rand(-0.12, 0.12) + layer * 0.3, 0.1 + layer * 0.2, z + rand(-0.1, 0.1) + layer * 0.3);
-      }
-    }
-  }
-  for (let x = -3.2; x <= 3.21; x += 0.9) for (let z = -4.0; z <= -2.6; z += 0.9) spawn('coin', x + rand(-0.1, 0.1), 1.2, z);
-  for (let layer = 0; layer < 2; layer++) for (let x = -3.4; x <= 3.41; x += 0.87) for (let z = -5.8; z <= -4.6; z += 0.87) spawn('coin', x + rand(-0.1, 0.1) + layer * 0.3, UPPER_Y + 0.12 + layer * 0.2, z + layer * 0.25);
-  for (let x = -3.2; x <= 3.21; x += 0.9) for (let z = -8.7; z <= -7.4; z += 0.9) spawn('coin', x + rand(-0.1, 0.1), UPPER_Y + UPUSH_H + 0.2, z);
-  spawn('big', -1.6, 0.6, 1.4); spawn('big', 1.8, 0.6, 2.0);
+  for (let x = -XR; x <= XR + 0.01; x += 0.86)
+    for (let z = -0.2; z <= 3.3; z += 0.86)
+      spawn('coin', x + rand(-0.1, 0.1), 0.1, z + rand(-0.1, 0.1));
+  for (let k = 0; k < 40; k++) spawn('coin', rand(-XR, XR), 0.35, rand(0, 3.2));
+  for (let x = -XR; x <= XR + 0.01; x += 0.9) for (let z = -4.0; z <= -2.6; z += 0.9) spawn('coin', x + rand(-0.1, 0.1), 1.2, z);
+  for (let x = -XR; x <= XR + 0.01; x += 0.87) for (let z = -5.8; z <= -4.6; z += 0.87) spawn('coin', x + rand(-0.1, 0.1), UPPER_Y + 0.12, z);
+  for (let x = -XR; x <= XR + 0.01; x += 0.9) for (let z = -8.7; z <= -7.4; z += 0.9) spawn('coin', x + rand(-0.1, 0.1), UPPER_Y + UPUSH_H + 0.2, z);
+  spawn('big', -3.6, 0.6, 1.4); spawn('big', 3.8, 0.6, 2.0);
   spawn('gem', 0.4, 0.6, 2.6, { gem: 0 });
+  pendingTowers.push([-3.8, 1.4, 0, 26, 7], [4.0, 0.9, 0, 34, 1], [0.2, -5.3, UPPER_Y, 22, 7]);
 }
+const pendingTowers = [];
 
 // ---------- Game runtime state ----------
 let ready = false, started = false;
 let aimX = 0, holding = false, autoOn = false, lastDropT = 0;
 let gameT = 0;
-const timers = { wall: 0, rush: 0, fever: 0, x2: 0 };
-let towerClock = 0, towerNext = rand(150, 240);
+const timers = { wall: 0, rush: 0, fever: 0, x2: 0, build: 0 };
+let towerClock = 0, towerNext = rand(100, 170);
 let feverAcc = 0;
 const later = [];
 function after(sec, fn) { later.push({ t: gameT + sec, fn }); }
@@ -564,6 +698,17 @@ function stepPhysics() {
   for (let i = objs.length - 1; i >= 0; i--) {
     const o = objs[i];
     const t = o.body.translation();
+    if (o.kind === 'tower') {
+      const r = o.body.rotation();
+      const upY = 1 - 2 * (r.x * r.x + r.z * r.z);
+      const age = gameT - o.born;
+      const tall = o.cols === 1 ? 0.97 : 0.95;
+      if ((age > 1.2 && upY < tall) || t.z > FRONT_Z - 0.5 || t.y < -0.3 || (age > 1.2 && o.cols === 1 && upY < 0.985 && o.layers > 20)) {
+        if (silent && t.z > FRONT_Z - 0.5) { removeObj(i); continue; }
+        collapseTower(i); continue;
+      }
+      continue;
+    }
     if (o.fresh) {
       if (o.prevY > GATE_Y && t.y <= GATE_Y) {
         if (Math.abs(t.x - gate.position.x) < gateHalf() && Math.abs(t.z - DROP_Z) < 0.9) { o.fresh = false; gateHit(t.x); }
@@ -584,6 +729,7 @@ function stepPhysics() {
 
 function resolveFall(o, t) {
   if (t.z < FRONT_Z - 0.6) return;
+  if (o.kind === 'tower') return;
   const win = Math.abs(t.x) < WIN_HALF || timers.wall > 0;
   const p = new THREE.Vector3(t.x, -0.3, FRONT_Z + 0.4);
   if (!win) {
@@ -722,7 +868,13 @@ function addExp(n) {
   }
 }
 
-function payCoins(amount) {
+function payCoins(amount, asTowers = amount >= 300) {
+  if (asTowers) {
+    const n = Math.min(4, 1 + Math.floor(amount / 800));
+    const per = Math.min(70, Math.floor((amount * 0.65) / n / 7));
+    for (let k = 0; k < n; k++) after(0.4 + k * 0.6, () => { spawnTower(rand(-XR + 1.5, XR - 1.5), k % 2 ? rand(-5.4, -4.9) : rand(0.3, 2.2), k % 2 ? UPPER_Y : 0, per, 7); sfx.bonus(); });
+    amount -= n * per * 7;
+  }
   const room = Math.max(0, COIN_CAP - countCoins());
   const bigN = amount >= 300 ? Math.min(20, Math.floor(amount / 120)) : 0;
   const phys = Math.max(0, Math.min(amount - bigN * 10, 200, room));
@@ -731,7 +883,7 @@ function payCoins(amount) {
   // side chutes pour onto the lower field, the rest rains onto the upper stage
   for (let i = 0; i < phys; i++) {
     after(i * 0.022, () => {
-      if (i % 3 === 2) { spawn('coin', rand(-3.3, 3.3), UPPER_Y + rand(2.5, 4), rand(-5.8, -4.7)); return; }
+      if (i % 3 === 2) { spawn('coin', rand(-XR, XR), UPPER_Y + rand(2.5, 4), rand(-5.8, -4.7)); return; }
       const s = i % 2 ? 1 : -1;
       spawn('coin', s * (FIELD_W - 0.95), 3.6, -1.6, { v: { x: -s * rand(3, 6), y: rand(-2, 0), z: rand(0.5, 3) } });
       if (i % 4 === 0) burst(s * (FIELD_W - 0.95), 3.6, -1.6, 3, '#ffcc33', 2, 1);
@@ -753,28 +905,28 @@ function buildTower(x, z, base, h) {
   for (let i = 0; i < h; i++) spawn('coin', x + rand(-0.015, 0.015), y0 + COIN_HH + i * (COIN_HH * 2 + 0.006), z, { q: { x: 0, y: 0, z: 0, w: 1 } });
   burst(x, y0 + h * 0.08, z, 25, '#ffcc33', 2, 4);
 }
+function dropBall() { spawn('ball', rand(-2.5, 2.5), DROP_Y + 1, DROP_Z + 0.2); }
+function dropGems(n) { for (let i = 0; i < n; i++) after(i * 0.25, () => spawn('gem', rand(-XR, XR), DROP_Y, DROP_Z, { gem: randi(0, 4) })); }
+let building = null;
 function towerRush() {
-  const xs = [-2.6, -0.9, 0.9, 2.6].sort(() => Math.random() - 0.5);
-  xs.forEach((x, k) => after(k * 0.35, () => buildTower(x + rand(-0.3, 0.3), rand(0.3, 2.6), 0, randi(14, 20))));
-  [-1.8, 1.8].forEach((x, k) => after(1.5 + k * 0.35, () => buildTower(x + rand(-0.4, 0.4), rand(-5.6, -4.9), UPPER_Y, randi(12, 16))));
+  // TOWER BUILD: a hex tower rises in front of you and keeps growing for 10s
+  const x = rand(-XR + 2, XR - 2);
+  const o = spawnTower(x, rand(0.6, 2.0), 0, 8, 7);
+  building = { o, until: gameT + 10, acc: 0 };
+  timers.build = 10;
+  // plus two tall single stacks
+  after(0.6, () => spawnTower(rand(-XR, XR), rand(0.2, 2.6), 0, randi(26, 36), 1));
+  after(1.0, () => spawnTower(rand(-XR, XR), rand(0.2, 2.6), 0, randi(26, 36), 1));
 }
 function megaTowerEvent() {
-  showBanner('COIN TOWER EVENT', '巨大タワー出現！ 20秒間 獲得コイン×2', '#ffcc33', 3);
+  showBanner('MEGA TOWER', '上段に巨大コインタワー！ 押し出して潰せ（20秒 獲得×2）', '#ffcc33', 3);
   sfx.jp(); shake(0.5, 0.18);
   timers.x2 = Math.max(timers.x2, 20);
-  [-2.5, 0, 2.5].forEach((x, k) => after(0.4 + k * 0.5, () => { buildTower(x + rand(-0.2, 0.2), -5.2, UPPER_Y, 30); sfx.bonus(); }));
-  [-2.8, -1, 1, 2.8].forEach((x, k) => after(2.2 + k * 0.3, () => buildTower(x + rand(-0.2, 0.2), rand(0.2, 2.4), 0, 16)));
+  after(0.5, () => { spawnTower(rand(-2, 2), -5.0, UPPER_Y, 48, 7); sfx.bonus(); });
+  after(1.3, () => spawnTower(rand(-XR + 1, -2.5), -5.3, UPPER_Y, 30, 1));
+  after(1.6, () => spawnTower(rand(2.5, XR - 1), -5.3, UPPER_Y, 30, 1));
+  after(2.2, () => spawnTower(rand(-XR + 1.5, XR - 1.5), rand(0.4, 2.2), 0, 22, 7));
 }
-function dropBall() { spawn('ball', rand(-1.5, 1.5), DROP_Y + 1, DROP_Z + 0.2); }
-function dropGems(n) { for (let i = 0; i < n; i++) after(i * 0.25, () => spawn('gem', rand(-3, 3), DROP_Y, DROP_Z, { gem: randi(0, 4) })); }
-function coinTowerOld(n) {
-  const towers = 3, per = Math.ceil(n / towers);
-  for (let k = 0; k < towers; k++) {
-    const x = rand(-2.8, 2.8), z = rand(0.2, 2.6);
-    for (let i = 0; i < per; i++) after(k * 0.25 + i * 0.05, () => spawn('coin', x + rand(-0.03, 0.03), 4 + i * 0.2, z, { q: { x: 0, y: 0, z: 0, w: 1 } }));
-  }
-}
-
 // ---------- Chance gate & slot ----------
 function gateHit(x) {
   burst(x, GATE_Y, DROP_Z, 40, '#ffcc33', 3, 3);
@@ -854,8 +1006,8 @@ function applyBonus(id) {
     case 'BELL': slot.msg = 'GUARD WALL'; timers.wall = 20; showBanner('GUARD WALL', '20秒間 OUTゾーンもすべてWIN', '#18e0ff'); break;
     case 'CLOVER': slot.msg = 'PUSHER RUSH'; timers.rush = 15; showBanner('PUSHER RUSH', 'プッシャー高速 ＆ リング拡大 15秒', '#7cff4f'); break;
     case 'COIN': slot.msg = 'BIG COIN'; showBanner('BIG COIN ×3', '10枚分のビッグコイン', '#ff2fa8');
-      for (let i = 0; i < 3; i++) after(i * 0.3, () => spawn('big', rand(-2.5, 2.5), DROP_Y, DROP_Z)); break;
-    case 'BAR': slot.msg = 'TOWER RUSH'; showBanner('TOWER RUSH', '上下段にコインタワー6本！', '#ffcc33'); towerRush(); break;
+      for (let i = 0; i < 3; i++) after(i * 0.3, () => spawn('big', rand(-XR, XR), DROP_Y, DROP_Z)); break;
+    case 'BAR': slot.msg = 'TOWER BUILD'; showBanner('TOWER BUILD', 'コインタワーがどんどん伸びる！', '#ffcc33'); towerRush(); break;
     case 'STAR': slot.msg = 'FEVER!!'; timers.fever = 12; feverAcc = 0; showBanner('FEVER!!', '12秒間コインの雨＆当選率UP', '#ffcc33', 2.6); break;
     case 'GEM': slot.msg = 'GEM DROP'; showBanner('GEM DROP', '5色そろえてボーナス', '#b46bff'); dropGems(2); break;
     case 'SEVEN': slot.msg = 'JACKPOT BALL'; showBanner('7 7 7', 'JPボール投入 ＋50 COIN', '#ffcc33', 2.8); sfx.jp(); dropBall(); payCoins(50); break;
@@ -975,6 +1127,7 @@ const WHEEL = [
   { label: '+30', kind: 'coins', amount: 30, color: '#3b2a6e', w: 12 },
   { label: 'BALL+1', kind: 'ball', color: '#3fa82a', w: 7 },
 ];
+buildDisc();
 function drawWheel(cv, rot) {
   const g = cv.getContext('2d'), W = cv.width, R = W / 2 - 10, n = WHEEL.length, seg = (Math.PI * 2) / n;
   g.clearRect(0, 0, W, W);
@@ -998,6 +1151,82 @@ function openRouletteIfQueued() {
   if (rouletteOpen || rouletteQueue <= 0) return;
   if (!$('#modal').classList.contains('hidden')) { after(1, openRouletteIfQueued); return; }
   rouletteQueue--; rouletteOpen = true; holding = false;
+  startJpSeq();
+}
+// ----- 3D tower JP sequence -----
+let jpSeq = null, camBlend = 0, jpBallMesh = null;
+const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+function startJpSeq() {
+  if (!jpBallMesh) { jpBallMesh = new THREE.Mesh(ballGeo, ballMat); jpBallMesh.scale.setScalar(0.46); tower.add(jpBallMesh); }
+  jpBallMesh.visible = true;
+  const pick = pickW(WHEEL.map((w, i) => ({ ...w, i })));
+  const front = -Math.PI / 2;
+  const rd0 = disc.rotation.y;
+  let rdEnd = front - (pick.i + 0.5) * WSEG + rand(-0.25, 0.25) * WSEG;
+  while (rdEnd < rd0 + Math.PI * 2 * 3) rdEnd += Math.PI * 2;
+  jpSeq = { t: 0, phase: 'lift', pick, rd0, rdEnd, lastSeg: -1, spinDur: 5.8 };
+  showBanner('JP TOWER', 'ボールがタワーを昇っていく…', '#ffcc33', 1.6);
+  sfx.reach();
+}
+function updateJpSeq(dt) {
+  const target = jpSeq ? 1 : 0;
+  camBlend += (target - camBlend) * Math.min(1, dt * 2.2);
+  coreMat.opacity = 0.3 + (jpSeq && jpSeq.phase === 'lift' ? 0.35 + Math.sin(gameT * 30) * 0.15 : Math.sin(gameT * 2) * 0.08);
+  const fast = !!jpSeq || timers.fever > 0;
+  towerBulbs.forEach((b, i) => {
+    const on = fast ? Math.floor(gameT * 16 + i) % 3 === 0 : Math.floor(gameT * 4 + i) % 5 === 0;
+    b.material.color.copy(_c.set(fast ? `hsl(${(gameT * 200 + i * 18) % 360},100%,60%)` : '#ffcc33').multiplyScalar(on ? 3 : 0.4));
+  });
+  if (!jpSeq) { disc.rotation.y += dt * 0.25; return; }
+  const q = jpSeq; q.t += dt;
+  const B = jpBallMesh.position, br = BALL_R * 0.46;
+  if (q.phase === 'lift') {
+    const k = Math.min(1, q.t / 1.8);
+    B.set(0, TOWER_BASE + (DISC_Y + 1.4 - TOWER_BASE) * easeOut(k), 0);
+    disc.rotation.y += dt * (0.25 + k * 3);
+    if (Math.random() < 0.3) burst(0, B.y, TOWER_Z, 2, '#b46bff', 1, 1);
+    if (k >= 1) { q.phase = 'drop'; q.t = 0; q.rd0 = disc.rotation.y; while (q.rdEnd < q.rd0 + Math.PI * 2 * 3) q.rdEnd += Math.PI * 2; sfx.gate(); }
+  } else if (q.phase === 'drop' || q.phase === 'spin') {
+    const k = Math.min(1, q.t / q.spinDur), e = 1 - Math.pow(1 - k, 3.2);
+    disc.rotation.y = q.rd0 + (q.rdEnd - q.rd0) * e;
+    // ball counter-orbits then settles in the pocket at the front
+    const orbit = (1 - e) * Math.PI * 2 * 4.5;
+    const ang = -Math.PI / 2 - orbit;
+    const rr = k < 0.72 ? DISC_R - 0.45 : THREE.MathUtils.lerp(DISC_R - 0.45, 1.05, Math.min(1, (k - 0.72) / 0.22));
+    const dropK = Math.min(1, q.t / 0.45);
+    const hop = k < 0.7 ? Math.abs(Math.sin(q.t * 9)) * 0.12 * (1 - k) : 0;
+    B.set(Math.cos(ang) * rr, DISC_Y + br + 0.02 + (1 - dropK) * 1.3 + hop, -Math.sin(ang) * rr);
+    const rel = (((ang - disc.rotation.y) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const segNow = Math.floor(rel / WSEG);
+    if (segNow !== q.lastSeg) { q.lastSeg = segNow; if (k < 0.97) sfx.wheelTick(); }
+    if (k > 0.82 && !q.reached) { q.reached = true; const w = q.pick; if (w.kind !== 'coins') { sfx.reach(); } }
+    if (k >= 1) { q.phase = 'result'; q.t = 0; resultFlash(q.pick); }
+  } else if (q.phase === 'result') {
+    const m = discSegMats[q.pick.i]; m.emissiveIntensity = Math.floor(q.t * 10) % 2 ? 2.5 : 0.5;
+    if (q.t > 2.2) {
+      m.emissiveIntensity = 0.55; jpBallMesh.visible = false;
+      const w = q.pick; jpSeq = null;
+      applyJpResult(w);
+    }
+  }
+}
+function resultFlash(w) {
+  const col = { grand: '#ffcc33', major: '#ff2fa8', mini: '#18e0ff', sjp: '#ff5a1f', ball: '#7cff4f', coins: '#ffffff' }[w.kind];
+  const title = w.kind === 'coins' ? `+${w.amount} COIN` : w.kind === 'ball' ? 'BALL +1' : w.kind === 'sjp' ? 'SJP CHANCE!!' : `${w.label}!!`;
+  showBanner(title, w.kind === 'sjp' ? 'SUPER JACKPOT への挑戦権' : '', col, 2.2);
+  if (w.kind === 'coins' || w.kind === 'ball') sfx.bonus(); else sfx.jp();
+  for (let i = 0; i < 6; i++) after(i * 0.12, () => burst(rand(-2, 2), DISC_Y + 0.5, TOWER_Z + rand(-2, 2), 40, col, 5, 5));
+  shake(0.4, 0.15);
+}
+function applyJpResult(w) {
+  if (w.kind === 'sjp') { after(0.4, () => openLadder()); return; }
+  rouletteOpen = false;
+  if (w.kind === 'coins') payCoins(w.amount);
+  else if (w.kind === 'ball') dropBall();
+  else after(0.6, () => jackpotWin(w.kind));
+  after(3, openRouletteIfQueued);
+}
+function openRouletteModalOld() {
   openModal(`
     <h2>JACKPOT CHANCE</h2>
     <div class="sub">タップしてルーレットを回そう</div>
@@ -1154,6 +1383,7 @@ function updateStatus() {
   if (timers.wall > 0) chips.push(['WALL', timers.wall, '#18e0ff']);
   if (timers.rush > 0) chips.push(['RUSH', timers.rush, '#7cff4f']);
   if (timers.x2 > 0) chips.push(['×2', timers.x2, '#ff2fa8']);
+  if (timers.build > 0) chips.push(['TOWER BUILD', timers.build, '#ffcc33']);
   const key = chips.map((c) => c[0] + Math.ceil(c[1])).join('|');
   if (key === statusKey) return; statusKey = key;
   statusEl.innerHTML = chips.map(([n, t, c]) => `<div class="chip" style="color:${c}">${n} ${Math.ceil(t)}</div>`).join('');
@@ -1205,7 +1435,7 @@ function openMenu() {
       <li>左右に動く <b>CHANCEリング</b> を通過するとスロットのストック＋1。</li>
       <li>2段式プッシャー。上段から下段へコインがなだれ落ちる。</li>
       <li>スロット：CHERRY=コインシャワー / BELL=ガード壁 / CLOVER=高速ラッシュ / BAR=タワーラッシュ / STAR=フィーバー / GEM=ジェム / 10=ビッグコイン / 777=JPボール。</li>
-      <li>数分おきに <b>COIN TOWER EVENT</b>！ 巨大タワーと獲得×2タイム。</li>
+      <li>コインタワーは押されて傾くと崩壊してコインがなだれ落ちる！ BAR=TOWER BUILD、数分おきに <b>MEGA TOWER</b>。大きなJPもタワーで払い出し。</li>
       <li>中央の金色ゾーンに落ちればWIN、両端の赤いOUTゾーンはハズレ。</li>
       <li><b>JPボール</b>を落とすとジャックポットルーレット！ MINI / MAJOR / GRAND。</li>
       <li>ルーレットで <b>SJP</b> に止まると SJPチャレンジ！ 5段階突破で SUPER JACKPOT。</li>
@@ -1237,7 +1467,7 @@ const _ndc = new THREE.Vector2(), _hit = new THREE.Vector3();
 function aimFromEvent(e) {
   _ndc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
   raycaster.setFromCamera(_ndc, camera);
-  if (raycaster.ray.intersectPlane(dropPlane, _hit)) aimX = clamp(_hit.x, -3.45, 3.45);
+  if (raycaster.ray.intersectPlane(dropPlane, _hit)) aimX = clamp(_hit.x, -XR, XR);
 }
 canvas.addEventListener('pointerdown', (e) => {
   audioInit();
@@ -1253,13 +1483,24 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 // ---------- Main loop ----------
 const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _qq = new THREE.Quaternion(), _one = new THREE.Vector3(1, 1, 1);
-let acc = 0, lastT = performance.now(), saveAcc = 0;
+let acc = 0, lastT = performance.now(), saveAcc = 0, perfAcc = 0, perfFrames = 0, qualityLevel = 0;
 
 function syncMeshes() {
   let ci = 0, bi = 0;
   for (const o of objs) {
     const t = o.body.translation(), r = o.body.rotation();
     _v.set(t.x, t.y, t.z); _qq.set(r.x, r.y, r.z, r.w);
+    if (o.kind === 'tower') {
+      for (let l = 0; l < o.layers; l++) for (let c = 0; c < o.cols; c++) {
+        if (ci >= 3990) break;
+        const off = HEX7[c];
+        const wob = Math.sin(o.twist + l * 0.7) * 0.025;
+        _tl.set(off[0] + wob, COIN_HH + l * LAYER_H, off[1] + Math.cos(o.twist + l * 0.9) * 0.025).applyQuaternion(_qq);
+        _tw.set(t.x + _tl.x, t.y + _tl.y, t.z + _tl.z);
+        _m.compose(_tw, _qq, _one); coinMesh.setMatrixAt(ci++, _m);
+      }
+      continue;
+    }
     if (o.kind === 'coin') { _m.compose(_v, _qq, _one); coinMesh.setMatrixAt(ci++, _m); }
     else if (o.kind === 'big') { _m.compose(_v, _qq, _one); bigMesh.setMatrixAt(bi++, _m); }
     else { o.mesh.position.copy(_v); o.mesh.quaternion.copy(_qq); }
@@ -1276,7 +1517,7 @@ function loop(now) {
 
   // physics fixed step
   acc += dt; let steps = 0;
-  while (acc >= 1 / 60 && steps < 2) { stepPhysics(); acc -= 1 / 60; steps++; }
+  while (acc >= 1 / 50 && steps < 2) { stepPhysics(); acc -= 1 / 50; steps++; }
   if (steps === 2) acc = 0;
 
   // timers
@@ -1289,10 +1530,14 @@ function loop(now) {
     // fever rain
     if (timers.fever > 0) {
       feverAcc += dt;
-      while (feverAcc > 0.2) { feverAcc -= 0.2; spawn('coin', rand(-3.4, 3.4), DROP_Y, DROP_Z, { fresh: true }); }
+      while (feverAcc > 0.2) { feverAcc -= 0.2; spawn('coin', rand(-XR, XR), DROP_Y, DROP_Z, { fresh: true }); }
+    }
+    if (building) {
+      if (!objs.includes(building.o) || gameT > building.until) building = null;
+      else { building.acc += dt; while (building.acc > 0.28) { building.acc -= 0.28; growTower(building.o, 1); if (Math.random() < 0.4) sfx.clink(); } }
     }
     // coin tower event clock (counts only while playing)
-    if (gameT - lastDropT < 8) { towerClock += dt; if (towerClock > towerNext && canPlay()) { towerClock = 0; towerNext = rand(150, 240); megaTowerEvent(); } }
+    if (gameT - lastDropT < 8) { towerClock += dt; if (towerClock > towerNext && canPlay()) { towerClock = 0; towerNext = rand(100, 170); megaTowerEvent(); } }
     // free regen & bank interest
     if (S.wallet < 30) { S.regenAcc += dt; if (S.regenAcc >= 20) { S.regenAcc = 0; S.wallet++; } }
     else S.regenAcc = 0;
@@ -1310,7 +1555,7 @@ function loop(now) {
   else mEl.classList.remove('on');
   launcher.position.x += (aimX - launcher.position.x) * Math.min(1, dt * 18);
   lRing.scale.lerp(_one, Math.min(1, dt * 8));
-  gate.position.x = Math.sin(gameT * 1.25) * 2.7;
+  gate.position.x = Math.sin(gameT * 0.9) * (FIELD_W - 1.4);
   const gh = gateHalf() / 0.58;
   gateRing.scale.lerp(_v.set(gh, gh, gh), Math.min(1, dt * 6));
   gateRing.rotation.z += dt * 2;
@@ -1324,6 +1569,7 @@ function loop(now) {
   pinkLight.intensity = 40 + Math.sin(gameT * 2) * 8 + (timers.fever > 0 ? 30 : 0);
   cyanLight.intensity = 40 + Math.cos(gameT * 2) * 8 + (timers.fever > 0 ? 30 : 0);
   updateParticles(dt);
+  updateJpSeq(dt);
   updateSlot(dt);
   updateStatus();
 
@@ -1340,6 +1586,16 @@ function loop(now) {
   else shakeAmp = 0;
 
   composer.render();
+
+  // adaptive quality: if frames are consistently slow, lower resolution / shadows
+  perfAcc += dt; perfFrames++;
+  if (perfAcc > 2.5) {
+    const avg = perfAcc / perfFrames; perfAcc = 0; perfFrames = 0;
+    if (avg > 1 / 38 && !document.hidden) {
+      if (qualityLevel === 0) { renderer.setPixelRatio(1); resize(); qualityLevel = 1; }
+      else if (qualityLevel === 1) { sun.castShadow = false; bloom.enabled = false; qualityLevel = 2; }
+    }
+  }
 
   saveAcc += dt; if (saveAcc > 4) { saveAcc = 0; saveState(); }
 }
@@ -1369,7 +1625,12 @@ async function boot() {
 
   silent = true;
   if (S.field && S.field.length) restoreField(S.field);
-  else { buildFreshField(); for (let i = 0; i < 300; i++) stepPhysics(); }
+  else {
+    buildFreshField(); for (let i = 0; i < 240; i++) stepPhysics();
+    for (const tw of pendingTowers) spawnTower(...tw);
+    pendingTowers.length = 0;
+    for (let i = 0; i < 30; i++) stepPhysics();
+  }
   for (let i = 0; i < 30; i++) stepPhysics();
   silent = false;
 
@@ -1384,6 +1645,7 @@ async function boot() {
     $('#loading').classList.add('fade');
     setTimeout(() => $('#loading').remove(), 700);
     started = true;
+    camBlend = 1; // intro: start at the tower top and swoop down to the field
     const msgs = [];
     if (interest >= 1) msgs.push(`バンク利息 <b style="color:var(--cyan)">+${fmt(interest)}</b>`);
     if (regenAdd > 0) msgs.push(`無料コイン補充 <b style="color:var(--gold)">+${regenAdd}</b>`);
@@ -1408,6 +1670,6 @@ async function boot() {
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(); });
 window.addEventListener('pagehide', saveState);
-window.NP = { get world() { return world; }, render: () => composer.render(), megaTowerEvent: () => megaTowerEvent(), towerRush: () => towerRush(), get S() { return S; }, objs, gate, timers, reels, slot, applyBonus: (id) => applyBonus(id), openLadder: () => { rouletteOpen = true; openLadder(); }, dropBall, payCoins, jackpotWin, get aim() { return aimX; }, set aim(v) { aimX = v; } };
+window.NP = { stepPhysics: () => stepPhysics(), syncMeshes: () => syncMeshes(), scene, camera, THREE, jpTest: () => { rouletteQueue++; openRouletteIfQueued(); }, get world() { return world; }, render: () => composer.render(), megaTowerEvent: () => megaTowerEvent(), towerRush: () => towerRush(), get S() { return S; }, objs, gate, timers, reels, slot, applyBonus: (id) => applyBonus(id), openLadder: () => { rouletteOpen = true; openLadder(); }, dropBall, payCoins, jackpotWin, get aim() { return aimX; }, set aim(v) { aimX = v; } };
 requestAnimationFrame(loop);
 boot();
