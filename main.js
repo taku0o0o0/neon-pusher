@@ -40,14 +40,14 @@ const GEM_COLORS = ['#ff3b5c', '#ffcc33', '#7cff4f', '#18e0ff', '#b46bff'];
 
 // ---------- Save state ----------
 const SAVE_KEY = 'neonpusher.v1';
-const LAYOUT = 3;
+const LAYOUT = 4;
 const JP_BASE = { mini: 100, major: 500, grand: 3000, sjp: 20000 };
 const defaultState = () => ({
   wallet: 200, bank: 0, level: 1, exp: 0,
   jp: { ...JP_BASE }, gems: [0, 0, 0, 0, 0], gemSets: 0, stock: 0,
   totalBet: 0, totalWon: 0, bestWin: 0, jpHits: { mini: 0, major: 0, grand: 0, sjp: 0 }, missions: null,
   lastDaily: '', streak: 0, lastSeen: Date.now(), regenAcc: 0, sound: true,
-  field: null, phase: 0, played: false,
+  field: null, phase: 0, played: false, nets: [120, 120], pending: 0,
 });
 let S;
 function loadState() {
@@ -57,6 +57,7 @@ function loadState() {
     S.jp = Object.assign({ ...JP_BASE }, S.jp || {});
     S.jpHits = Object.assign({ mini: 0, major: 0, grand: 0, sjp: 0 }, S.jpHits || {});
     if (!Array.isArray(S.gems) || S.gems.length !== 5) S.gems = [0, 0, 0, 0, 0];
+    if (!Array.isArray(S.nets) || S.nets.length !== 2) S.nets = [120, 120];
     if (S.layout !== LAYOUT) { S.field = null; S.layout = LAYOUT; }
   } catch (e) { S = defaultState(); }
 }
@@ -64,6 +65,7 @@ function saveState() {
   if (!S || !ready) return;
   S.lastSeen = Date.now();
   S.field = serializeField();
+  S.pending = payQ.reduce((a, q) => a + q.n, 0);
   S.phase = pusherPhase;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) { /* storage full / private */ }
 }
@@ -398,6 +400,36 @@ const gateLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: gateLabelTex,
 gateLabel.scale.set(1.5, 0.375, 1); gateLabel.position.y = 0.45; gate.add(gateLabel);
 gate.position.set(0, GATE_Y, DROP_Z);
 
+// ---------- TRAY: won coins clatter into a growing pile ----------
+const TRAY_SHOW = 900;
+const trayPts = [];
+for (let i = 0; i < TRAY_SHOW; i++) {
+  const x = rand(-FIELD_W + 0.4, FIELD_W - 0.4), z = rand(FRONT_Z + 0.4, FRONT_Z + 1.9);
+  trayPts.push({ x, z, y: -2.03 + COIN_HH + Math.floor(i / 160) * 0.1 + rand(0, 0.06), q: new THREE.Quaternion().setFromEuler(new THREE.Euler(rand(-0.4, 0.4), rand(0, 6), rand(-0.4, 0.4))) });
+}
+let trayPile = 0;
+const fallers = [];
+function trayDrop(x, z) {
+  if (fallers.length > 260) { trayPile++; return; }
+  fallers.push({ x, y: -0.7, z, vx: rand(-0.4, 0.4), vy: rand(-1, 0), vz: rand(0.8, 2.2), q: new THREE.Quaternion().setFromEuler(new THREE.Euler(rand(0, 6), rand(0, 6), rand(0, 6))), w: rand(5, 12) });
+}
+const _fq = new THREE.Quaternion(), _fe = new THREE.Euler(), _nv = new THREE.Vector3();
+function updateTray(dt, ci) {
+  for (let i = fallers.length - 1; i >= 0; i--) {
+    const f = fallers[i];
+    f.vy -= 24 * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt;
+    if (f.z > FRONT_Z + 1.9) { f.z = FRONT_Z + 1.9; f.vz *= -0.3; }
+    _fq.setFromEuler(_fe.set(f.w * dt, f.w * dt * 0.7, 0)); f.q.multiply(_fq);
+    const floor = -2.03 + COIN_HH + Math.min(1, trayPile / TRAY_SHOW) * 0.5;
+    if (f.y < floor) { fallers.splice(i, 1); trayPile++; continue; }
+    _nv.set(f.x, f.y, f.z); _m.compose(_nv, f.q, _one); coinMesh.setMatrixAt(ci++, _m);
+  }
+  trayPile = Math.max(0, trayPile - dt * (trayPile > 600 ? 30 : 6));
+  const show = Math.min(TRAY_SHOW, Math.floor(trayPile));
+  for (let k = 0; k < show; k++) { const p = trayPts[k]; _nv.set(p.x, p.y, p.z); _m.compose(_nv, p.q, _one); coinMesh.setMatrixAt(ci++, _m); }
+  return ci;
+}
+
 // ---------- NEON TOWER (3D JP lottery) ----------
 const TOWER_Z = UWALL_Z - 3.1;
 const TOWER_BASE = 10.4, DISC_Y = 15.6, DISC_R = 2.8;
@@ -518,7 +550,8 @@ function updateParticles(dt) {
 // ---------- Instanced coin meshes ----------
 const coinGeo = new THREE.CylinderGeometry(COIN_R, COIN_R, COIN_HH * 2, 32);
 const bigGeo = new THREE.CylinderGeometry(BIG_R, BIG_R, BIG_HH * 2, 36);
-const coinMesh = new THREE.InstancedMesh(coinGeo, [goldSideMat, goldFaceMat, goldFaceMat], 4000);
+const COIN_INST = 7000;
+const coinMesh = new THREE.InstancedMesh(coinGeo, [goldSideMat, goldFaceMat, goldFaceMat], COIN_INST);
 const bigMesh = new THREE.InstancedMesh(bigGeo, [bigSideMat, bigFaceMat, bigFaceMat], 80);
 for (const m of [coinMesh, bigMesh]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; m.count = 0; scene.add(m); }
 
@@ -580,17 +613,31 @@ function spawn(kind, x, y, z, o = {}) {
   return ob;
 }
 // ---------- Coin towers ----------
-const HEX7 = [[0, 0]].concat([0, 1, 2, 3, 4, 5].map((k) => [Math.cos(k * Math.PI / 3) * COIN_R * 1.98, Math.sin(k * Math.PI / 3) * COIN_R * 1.98]));
+const HD = COIN_R * 1.98;
+const HEX7 = [[0, 0]].concat([0, 1, 2, 3, 4, 5].map((k) => [Math.cos(k * Math.PI / 3) * HD, Math.sin(k * Math.PI / 3) * HD]));
+const HEX19 = HEX7.concat([0, 1, 2, 3, 4, 5].map((k) => [Math.cos(k * Math.PI / 3) * HD * 2, Math.sin(k * Math.PI / 3) * HD * 2]))
+  .concat([0, 1, 2, 3, 4, 5].map((k) => [Math.cos(k * Math.PI / 3 + Math.PI / 6) * HD * 1.732, Math.sin(k * Math.PI / 3 + Math.PI / 6) * HD * 1.732]));
+const towerR = (cols) => (cols === 1 ? COIN_R : cols === 7 ? COIN_R * 2.85 : HD * 2 + COIN_R * 0.9);
 const LAYER_H = COIN_HH * 2 + 0.004;
 function towerCollider(o) {
   const h = o.layers * LAYER_H;
-  const r = o.cols === 1 ? COIN_R : COIN_R * 2.85;
-  const cd = RAPIER.ColliderDesc.cylinder(h / 2, r).setTranslation(0, h / 2, 0).setDensity(o.cols === 1 ? 1.2 : 0.55).setFriction(0.4).setRestitution(0.02);
+  const r = towerR(o.cols);
+  const cd = RAPIER.ColliderDesc.cylinder(h / 2, r).setTranslation(0, h / 2, 0).setDensity(o.cols === 1 ? 1.2 : o.cols === 7 ? 0.7 : 0.9).setFriction(0.4).setRestitution(0.02);
   if (o.col) world.removeCollider(o.col, true);
   o.col = world.createCollider(cd, o.body);
 }
 function spawnTower(x, z, baseY, layers, cols = 7, q = null, exact = false) {
-  const y0 = exact ? baseY : surfaceY(x, z, baseY) + 0.02;
+  if (!exact) {
+    // clear coins under the footprint so the tower stands flat (they go back into the payout queue)
+    const rr = towerR(cols) + 0.35; let cleared = 0;
+    for (let i = objs.length - 1; i >= 0; i--) {
+      const o = objs[i]; if (o.kind !== 'coin' && o.kind !== 'big') continue;
+      const t = o.body.translation();
+      if (Math.hypot(t.x - x, t.z - z) < rr && t.y < baseY + 2.5 && t.y > baseY - 0.5) { cleared += o.kind === 'big' ? 10 : 1; removeObj(i); }
+    }
+    if (cleared) queuePay(cleared, chuteSrc(x < 0 ? -1 : 1));
+  }
+  const y0 = exact ? baseY : baseY + 0.01;
   const bd = RAPIER.RigidBodyDesc.dynamic().setTranslation(x, y0, z).setRotation(q || { x: 0, y: 0, z: 0, w: 1 })
     .setLinearDamping(0.2).setAngularDamping(0.5);
   const body = world.createRigidBody(bd);
@@ -600,7 +647,8 @@ function spawnTower(x, z, baseY, layers, cols = 7, q = null, exact = false) {
   if (!silent) { burst(x, y0 + layers * LAYER_H * 0.5, z, 30, '#ffcc33', 2, 4); sfx.clink(); }
   return o;
 }
-function growTower(o, n) { o.layers = Math.min(90, o.layers + n); towerCollider(o); }
+function growTower(o, n) { o.layers = Math.min(110, o.layers + n); towerCollider(o); }
+const hexOf = (cols) => (cols === 19 ? HEX19 : HEX7);
 const _tq = new THREE.Quaternion(), _tv = new THREE.Vector3(), _tw = new THREE.Vector3(), _tl = new THREE.Vector3();
 function collapseTower(i) {
   const o = objs[i];
@@ -608,16 +656,16 @@ function collapseTower(i) {
   _tq.set(r.x, r.y, r.z, r.w);
   const total = o.layers * o.cols;
   const room = Math.max(0, COIN_CAP + 80 - countCoins());
-  const phys = Math.min(total, room);
+  const phys = Math.min(total, room, 260);
   const leftover = total - phys;
-  const bigN = Math.floor(leftover / 10);
   world.removeRigidBody(o.body); objs.splice(i, 1);
+  const HX = hexOf(o.cols);
   const step = total / Math.max(1, phys);
   let acc = 0, made = 0;
   for (let l = 0; l < o.layers; l++) {
     for (let c = 0; c < o.cols; c++) {
       acc += 1; if (acc < step) continue; acc -= step; if (made >= phys) break;
-      const off = HEX7[c];
+      const off = HX[c];
       _tl.set(off[0], COIN_HH + l * LAYER_H, off[1]).applyQuaternion(_tq);
       const px = t.x + _tl.x, py = t.y + _tl.y, pz = t.z + _tl.z;
       // velocity = linear + angular x r, plus a little scatter
@@ -628,8 +676,11 @@ function collapseTower(i) {
       made++;
     }
   }
-  for (let k = 0; k < bigN; k++) spawn('big', t.x + rand(-1, 1), t.y + rand(0.5, o.layers * LAYER_H), t.z + rand(-1, 1), { v: { x: lv.x, y: 0, z: lv.z } });
-  const rem = leftover - bigN * 10; if (rem > 0) credit(rem);
+  // the rest keeps pouring out of the wreck over the next seconds
+  if (leftover > 0) {
+    const hh = Math.max(1, o.layers * LAYER_H * 0.6);
+    queuePay(leftover, { x: [t.x - 1.6, t.x + 1.6], y: [t.y + 0.5, t.y + hh], z: [t.z - 1.2, t.z + 1.2], big: leftover > 300 ? 8 : 0, v: { x: lv.x, z: Math.max(lv.z, 0.5) } });
+  }
   sfx.crash(total);
   shake(Math.min(1.2, 0.3 + total / 300), Math.min(0.4, 0.08 + total / 1200));
   burst(t.x, t.y + 1, t.z, Math.min(160, 30 + total / 3), '#ffcc33', 6, 6);
@@ -668,7 +719,7 @@ function buildFreshField() {
   for (let x = -XR; x <= XR + 0.01; x += 0.9) for (let z = -8.7; z <= -7.4; z += 0.9) spawn('coin', x + rand(-0.1, 0.1), UPPER_Y + UPUSH_H + 0.2, z);
   spawn('big', -3.6, 0.6, 1.4); spawn('big', 3.8, 0.6, 2.0);
   spawn('gem', 0.4, 0.6, 2.6, { gem: 0 });
-  pendingTowers.push([-3.8, 1.4, 0, 26, 7], [4.0, 0.9, 0, 34, 1], [0.2, -5.3, UPPER_Y, 22, 7]);
+  pendingTowers.push([0, 1.7, 0, 40, 19], [-4.6, 1.2, 0, 30, 7], [4.8, 0.9, 0, 40, 1], [2.6, -5.2, UPPER_Y, 26, 7]);
 }
 const pendingTowers = [];
 
@@ -702,8 +753,12 @@ function stepPhysics() {
       const r = o.body.rotation();
       const upY = 1 - 2 * (r.x * r.x + r.z * r.z);
       const age = gameT - o.born;
-      const tall = o.cols === 1 ? 0.97 : 0.95;
-      if ((age > 1.2 && upY < tall) || t.z > FRONT_Z - 0.5 || t.y < -0.3 || (age > 1.2 && o.cols === 1 && upY < 0.985 && o.layers > 20)) {
+      const tall = o.cols === 1 ? 0.97 : o.cols === 7 ? 0.95 : 0.93;
+      const R_ = towerR(o.cols);
+      let ballHit = false;
+      for (const b of objs) if (b.kind === 'ball') { const bt = b.body.translation(); if (Math.hypot(bt.x - t.x, bt.z - t.z) < R_ + BALL_R + 0.05 && bt.y < t.y + o.layers * LAYER_H) ballHit = true; }
+      if ((age > 1.5 && upY < tall) || t.z > FRONT_Z - R_ * 0.6 || t.y < -0.3 || ballHit || (age > 1.2 && o.cols === 1 && upY < 0.985 && o.layers > 20)) {
+        if (ballHit && !silent) showBanner('BALL CRUSH!!', 'JPボールがタワーを粉砕！', '#ffcc33', 1.8);
         if (silent && t.z > FRONT_Z - 0.5) { removeObj(i); continue; }
         collapseTower(i); continue;
       }
@@ -740,6 +795,7 @@ function resolveFall(o, t) {
   }
   if (o.kind === 'coin' || o.kind === 'big') { mission('win', o.kind === 'big' ? 10 : 1); comboTick(); }
   const mul = timers.x2 > 0 ? 2 : 1;
+  if (o.kind === 'coin' || o.kind === 'big') { trayDrop(t.x, t.z); if (o.kind === 'big') for (let k = 0; k < 4; k++) trayDrop(t.x + rand(-0.3, 0.3), t.z); }
   if (o.kind === 'coin') { credit(mul); popAt(p, '+' + mul); burst(p.x, p.y, p.z, 6, '#ffcc33', 2, 3); sfx.win(false); }
   else if (o.kind === 'big') { credit(10 * mul); popAt(p, '+' + 10 * mul, 'big'); burst(p.x, p.y, p.z, 26, '#ff2fa8', 4, 5); sfx.win(true); }
   else if (o.kind === 'gem') {
@@ -868,30 +924,60 @@ function addExp(n) {
   }
 }
 
-function payCoins(amount, asTowers = amount >= 300) {
+// ---------- Payout queue: coins pour out over time, never exceeding the physics cap ----------
+const payQ = [];
+let payAcc = 0, payIdx = 0, overAcc = 0;
+function queuePay(n, src) { if (n > 0) payQ.push({ n, ...src, made: 0 }); }
+function chuteSrc(side) {
+  return { x: [side * (FIELD_W - 0.95), side * (FIELD_W - 0.95)], y: [3.6, 3.6], z: [-1.6, -1.6], v: { x: -side * 4.5, z: 1.8 }, chute: side };
+}
+function processPayQ(dt) {
+  if (!payQ.length) return;
+  payAcc += dt * 60;
+  let room = COIN_CAP + 60 - countCoins();
+  while (payAcc >= 1 && payQ.length && room > 0) {
+    payAcc -= 1; room--;
+    payIdx = payIdx % payQ.length;
+    const q = payQ[payIdx];
+    const bigOne = q.big && q.n >= 10 && q.made % q.big === q.big - 1;
+    const x = rand(q.x[0], q.x[1]), y = rand(q.y[0], q.y[1]), z = rand(q.z[0], q.z[1]);
+    const v = q.v ? { x: q.v.x * rand(0.6, 1.3) + rand(-0.8, 0.8), y: rand(-1, 0.5), z: (q.v.z || 0) * rand(0.6, 1.3) + rand(-0.5, 0.5) } : { x: rand(-0.5, 0.5), y: -1, z: rand(-0.3, 0.6) };
+    spawn(bigOne ? 'big' : 'coin', x, y, z, { v });
+    q.n -= bigOne ? 10 : 1; q.made++;
+    if (q.chute) { chuteGlow = 0.4; if (q.made % 4 === 0) burst(x, y, z, 3, '#ffcc33', 2, 1); }
+    if (q.made % 7 === 0) sfx.clink();
+    if (q.n <= 0) payQ.splice(payIdx, 1); else payIdx++;
+  }
+  if (room <= 0) {
+    payAcc = Math.min(payAcc, 1);
+    // field is full: overflow pours straight into the tray (direct credit) so big wins never stall
+    const total = payQ.reduce((a, q) => a + q.n, 0);
+    overAcc += dt * Math.min(400, 30 + total * 0.12);
+    let k = 0;
+    while (overAcc >= 1 && payQ.length) {
+      overAcc -= 1; k++;
+      const q = payQ[payQ.length - 1]; q.n--; if (q.n <= 0) payQ.pop();
+      credit(1);
+      if (k % 2 === 0) trayDrop(rand(-WIN_HALF, WIN_HALF), FRONT_Z + rand(0.1, 0.5));
+    }
+    if (k) { if (Math.random() < 0.5) sfx.clink(); chuteGlow = 0.4; }
+  } else overAcc = 0;
+}
+function payCoins(amount, asTowers = amount >= 400) {
   if (asTowers) {
-    const n = Math.min(4, 1 + Math.floor(amount / 800));
-    const per = Math.min(70, Math.floor((amount * 0.65) / n / 7));
-    for (let k = 0; k < n; k++) after(0.4 + k * 0.6, () => { spawnTower(rand(-XR + 1.5, XR - 1.5), k % 2 ? rand(-5.4, -4.9) : rand(0.3, 2.2), k % 2 ? UPPER_Y : 0, per, 7); sfx.bonus(); });
-    amount -= n * per * 7;
+    const n = Math.min(3, 1 + Math.floor(amount / 1500));
+    for (let k = 0; k < n; k++) {
+      const cols = amount >= 1500 && k === 0 ? 19 : 7;
+      const per = Math.min(cols === 19 ? 60 : 70, Math.floor((amount * 0.5) / n / cols));
+      if (per < 6) continue;
+      amount -= per * cols;
+      const upper = k % 2 === 1;
+      after(0.4 + k * 0.7, () => { spawnTower(rand(-XR + 2.5, XR - 2.5), upper ? -5.1 : rand(1.2, 1.8), upper ? UPPER_Y : 0, per, cols); sfx.bonus(); shake(0.3, 0.1); });
+    }
   }
-  const room = Math.max(0, COIN_CAP - countCoins());
-  const bigN = amount >= 300 ? Math.min(20, Math.floor(amount / 120)) : 0;
-  const phys = Math.max(0, Math.min(amount - bigN * 10, 200, room));
-  const direct = amount - phys - bigN * 10;
-  if (direct > 0) after(phys * 0.022 + 0.5, () => { credit(direct); popCenter(`+${fmt(direct)}`); sfx.bonus(); });
-  // side chutes pour onto the lower field, the rest rains onto the upper stage
-  for (let i = 0; i < phys; i++) {
-    after(i * 0.022, () => {
-      if (i % 3 === 2) { spawn('coin', rand(-XR, XR), UPPER_Y + rand(2.5, 4), rand(-5.8, -4.7)); return; }
-      const s = i % 2 ? 1 : -1;
-      spawn('coin', s * (FIELD_W - 0.95), 3.6, -1.6, { v: { x: -s * rand(3, 6), y: rand(-2, 0), z: rand(0.5, 3) } });
-      if (i % 4 === 0) burst(s * (FIELD_W - 0.95), 3.6, -1.6, 3, '#ffcc33', 2, 1);
-      if (i % 6 === 0) sfx.clink();
-    });
-  }
-  for (let i = 0; i < bigN; i++) after(0.3 + i * 0.15, () => { const s = i % 2 ? 1 : -1; spawn('big', s * (FIELD_W - 0.95), 3.8, -1.6, { v: { x: -s * 4, y: 0, z: 2 } }); });
-  if (phys > 30) chuteGlow = phys * 0.022 + 0.5;
+  const half = Math.floor(amount / 2);
+  queuePay(half, { ...chuteSrc(-1), big: amount > 400 ? 12 : 0 });
+  queuePay(amount - half, { ...chuteSrc(1), big: amount > 400 ? 12 : 0 });
   updateHud();
 }
 let chuteGlow = 0;
@@ -911,21 +997,23 @@ let building = null;
 function towerRush() {
   // TOWER BUILD: a hex tower rises in front of you and keeps growing for 10s
   const x = rand(-XR + 2, XR - 2);
-  const o = spawnTower(x, rand(0.6, 2.0), 0, 8, 7);
-  building = { o, until: gameT + 10, acc: 0 };
-  timers.build = 10;
+  const big = Math.random() < 0.35;
+  const o = spawnTower(x, rand(1.2, 1.9), 0, 8, big ? 19 : 7);
+  building = { o, until: gameT + 12, acc: 0 };
+  timers.build = 12;
   // plus two tall single stacks
   after(0.6, () => spawnTower(rand(-XR, XR), rand(0.2, 2.6), 0, randi(26, 36), 1));
   after(1.0, () => spawnTower(rand(-XR, XR), rand(0.2, 2.6), 0, randi(26, 36), 1));
 }
 function megaTowerEvent() {
-  showBanner('MEGA TOWER', '上段に巨大コインタワー！ 押し出して潰せ（20秒 獲得×2）', '#ffcc33', 3);
+  showBanner('MEGA TOWER', '超巨大コインタワー出現！ 押し出して潰せ（20秒 獲得×2）', '#ffcc33', 3);
   sfx.jp(); shake(0.5, 0.18);
   timers.x2 = Math.max(timers.x2, 20);
-  after(0.5, () => { spawnTower(rand(-2, 2), -5.0, UPPER_Y, 48, 7); sfx.bonus(); });
+  after(0.5, () => { spawnTower(rand(-3, 3), 1.7, 0, randi(48, 64), 19); sfx.jp(); shake(0.6, 0.2); });
+  after(1.0, () => { spawnTower(rand(-2, 2), -5.0, UPPER_Y, 48, 7); sfx.bonus(); });
   after(1.3, () => spawnTower(rand(-XR + 1, -2.5), -5.3, UPPER_Y, 30, 1));
   after(1.6, () => spawnTower(rand(2.5, XR - 1), -5.3, UPPER_Y, 30, 1));
-  after(2.2, () => spawnTower(rand(-XR + 1.5, XR - 1.5), rand(0.4, 2.2), 0, 22, 7));
+
 }
 // ---------- Chance gate & slot ----------
 function gateHit(x) {
@@ -1124,7 +1212,7 @@ const WHEEL = [
   { label: '+100', kind: 'coins', amount: 100, color: '#3b2a6e', w: 9 },
   { label: 'MAJOR', kind: 'major', color: '#e0158a', w: 8 },
   { label: 'MINI', kind: 'mini', color: '#0fb6d6', w: 13 },
-  { label: '+30', kind: 'coins', amount: 30, color: '#3b2a6e', w: 12 },
+  { label: 'TOWER', kind: 'tower', color: '#1f6fff', w: 12 },
   { label: 'BALL+1', kind: 'ball', color: '#3fa82a', w: 7 },
 ];
 buildDisc();
@@ -1211,8 +1299,8 @@ function updateJpSeq(dt) {
   }
 }
 function resultFlash(w) {
-  const col = { grand: '#ffcc33', major: '#ff2fa8', mini: '#18e0ff', sjp: '#ff5a1f', ball: '#7cff4f', coins: '#ffffff' }[w.kind];
-  const title = w.kind === 'coins' ? `+${w.amount} COIN` : w.kind === 'ball' ? 'BALL +1' : w.kind === 'sjp' ? 'SJP CHANCE!!' : `${w.label}!!`;
+  const col = { grand: '#ffcc33', major: '#ff2fa8', mini: '#18e0ff', sjp: '#ff5a1f', ball: '#7cff4f', coins: '#ffffff', tower: '#1f6fff' }[w.kind];
+  const title = w.kind === 'coins' ? `+${w.amount} COIN` : w.kind === 'ball' ? 'BALL +1' : w.kind === 'tower' ? 'MEGA TOWER!!' : w.kind === 'sjp' ? 'SJP CHANCE!!' : `${w.label}!!`;
   showBanner(title, w.kind === 'sjp' ? 'SUPER JACKPOT への挑戦権' : '', col, 2.2);
   if (w.kind === 'coins' || w.kind === 'ball') sfx.bonus(); else sfx.jp();
   for (let i = 0; i < 6; i++) after(i * 0.12, () => burst(rand(-2, 2), DISC_Y + 0.5, TOWER_Z + rand(-2, 2), 40, col, 5, 5));
@@ -1223,6 +1311,7 @@ function applyJpResult(w) {
   rouletteOpen = false;
   if (w.kind === 'coins') payCoins(w.amount);
   else if (w.kind === 'ball') dropBall();
+  else if (w.kind === 'tower') after(0.5, () => { showBanner('MEGA TOWER', '超巨大タワー降臨！', '#1f6fff', 2.2); spawnTower(rand(-3, 3), 1.7, 0, randi(55, 75), 19); sfx.jp(); shake(0.6, 0.2); });
   else after(0.6, () => jackpotWin(w.kind));
   after(3, openRouletteIfQueued);
 }
@@ -1483,7 +1572,7 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 // ---------- Main loop ----------
 const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _qq = new THREE.Quaternion(), _one = new THREE.Vector3(1, 1, 1);
-let acc = 0, lastT = performance.now(), saveAcc = 0, perfAcc = 0, perfFrames = 0, qualityLevel = 0;
+let acc = 0, lastT = performance.now(), saveAcc = 0, perfAcc = 0, perfFrames = 0, qualityLevel = 0, lastDt = 0.016;
 
 function syncMeshes() {
   let ci = 0, bi = 0;
@@ -1491,9 +1580,10 @@ function syncMeshes() {
     const t = o.body.translation(), r = o.body.rotation();
     _v.set(t.x, t.y, t.z); _qq.set(r.x, r.y, r.z, r.w);
     if (o.kind === 'tower') {
+      const HX = hexOf(o.cols);
       for (let l = 0; l < o.layers; l++) for (let c = 0; c < o.cols; c++) {
-        if (ci >= 3990) break;
-        const off = HEX7[c];
+        if (ci >= COIN_INST - 1400) break;
+        const off = HX[c];
         const wob = Math.sin(o.twist + l * 0.7) * 0.025;
         _tl.set(off[0] + wob, COIN_HH + l * LAYER_H, off[1] + Math.cos(o.twist + l * 0.9) * 0.025).applyQuaternion(_qq);
         _tw.set(t.x + _tl.x, t.y + _tl.y, t.z + _tl.z);
@@ -1505,6 +1595,7 @@ function syncMeshes() {
     else if (o.kind === 'big') { _m.compose(_v, _qq, _one); bigMesh.setMatrixAt(bi++, _m); }
     else { o.mesh.position.copy(_v); o.mesh.quaternion.copy(_qq); }
   }
+  ci = updateTray(lastDt, ci);
   coinMesh.count = ci; bigMesh.count = bi;
   coinMesh.instanceMatrix.needsUpdate = true; bigMesh.instanceMatrix.needsUpdate = true;
 }
@@ -1513,7 +1604,7 @@ function loop(now) {
   requestAnimationFrame(loop);
   let dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
   if (!ready) return;
-  gameT += dt;
+  gameT += dt; lastDt = dt;
 
   // physics fixed step
   acc += dt; let steps = 0;
@@ -1534,7 +1625,7 @@ function loop(now) {
     }
     if (building) {
       if (!objs.includes(building.o) || gameT > building.until) building = null;
-      else { building.acc += dt; while (building.acc > 0.28) { building.acc -= 0.28; growTower(building.o, 1); if (Math.random() < 0.4) sfx.clink(); } }
+      else { building.acc += dt; while (building.acc > 0.16) { building.acc -= 0.16; growTower(building.o, 1); if (Math.random() < 0.4) sfx.clink(); } }
     }
     // coin tower event clock (counts only while playing)
     if (gameT - lastDropT < 8) { towerClock += dt; if (towerClock > towerNext && canPlay()) { towerClock = 0; towerNext = rand(100, 170); megaTowerEvent(); } }
@@ -1569,6 +1660,7 @@ function loop(now) {
   pinkLight.intensity = 40 + Math.sin(gameT * 2) * 8 + (timers.fever > 0 ? 30 : 0);
   cyanLight.intensity = 40 + Math.cos(gameT * 2) * 8 + (timers.fever > 0 ? 30 : 0);
   updateParticles(dt);
+  processPayQ(dt);
   updateJpSeq(dt);
   updateSlot(dt);
   updateStatus();
@@ -1634,6 +1726,7 @@ async function boot() {
   for (let i = 0; i < 30; i++) stepPhysics();
   silent = false;
 
+  if (S.pending > 0) { payCoins(S.pending, false); S.pending = 0; }
   walletShown = S.wallet;
   updateHud(); drawSlot();
   if (S.played) $('#hint').classList.add('hide');
@@ -1670,6 +1763,6 @@ async function boot() {
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(); });
 window.addEventListener('pagehide', saveState);
-window.NP = { stepPhysics: () => stepPhysics(), syncMeshes: () => syncMeshes(), scene, camera, THREE, jpTest: () => { rouletteQueue++; openRouletteIfQueued(); }, get world() { return world; }, render: () => composer.render(), megaTowerEvent: () => megaTowerEvent(), towerRush: () => towerRush(), get S() { return S; }, objs, gate, timers, reels, slot, applyBonus: (id) => applyBonus(id), openLadder: () => { rouletteOpen = true; openLadder(); }, dropBall, payCoins, jackpotWin, get aim() { return aimX; }, set aim(v) { aimX = v; } };
+window.NP = { get payQ() { return payQ; }, stepPhysics: () => stepPhysics(), syncMeshes: () => syncMeshes(), scene, camera, THREE, jpTest: () => { rouletteQueue++; openRouletteIfQueued(); }, get world() { return world; }, render: () => composer.render(), megaTowerEvent: () => megaTowerEvent(), towerRush: () => towerRush(), get S() { return S; }, objs, gate, timers, reels, slot, applyBonus: (id) => applyBonus(id), openLadder: () => { rouletteOpen = true; openLadder(); }, dropBall, payCoins, jackpotWin, get aim() { return aimX; }, set aim(v) { aimX = v; } };
 requestAnimationFrame(loop);
 boot();
